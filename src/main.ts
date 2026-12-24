@@ -29,10 +29,11 @@ const scene=new Scene(canvas), reduce=matchMedia('(prefers-reduced-motion: reduc
 let home=world(residents()), settings={...initialSettings,lang:langFrom(location.search)}, customs:Custom[]=[], history:History[]=[];
 let view:View='pond', selected:string|null=null, lab:Lab|null=null, ready=false, restored=false, running=true, hidden=false;
 let feeding=false,labPicking=false, trails=false, heat=false, following=true, reduced=reduce.matches, lowAuto=false;
-let lastAction=0, toastTimer=0, frames=0, persistedLab=false, seq=0, saveWait=0, saveQueued=false, saving=false, warned=false;
+let lastAction=0, toastTimer=0, frames=0, seq=0, saveWait=0, saveQueued=false, saving=false, warned=false;
 let dialogMode:'studio'|'residents'|'collection'|'postcard'|'explore'|null=null, dialogOrigin:HTMLElement|null=null;
 let activePanel:'profile'|'lab'|null=null;
 let labHeat:number[]|undefined;
+let recordedRun:History|undefined;
 const tr=()=>copy[settings.lang];
 const label=(k:string)=>tr()[k as keyof Copy]??k;
 const number=(n:number,digits=0)=>n.toLocaleString(settings.lang,{maximumFractionDigits:digits});
@@ -200,16 +201,17 @@ function selectFish(id:string,follow=true){
   selected=id;following=follow;activePanel='profile';closeDialog();showPanel();
 }
 function rememberRun(){
-  if(!lab||lab.elapsed<1||persistedLab)return;
-  persistedLab=true;
-  history.push({experiment:lab.id,seed:lab.seed,elapsed:lab.elapsed,runs:lab.runs.map(r=>{
+  if(!lab||lab.elapsed<1||recordedRun?.elapsed===lab.elapsed)return;
+  const entry={experiment:lab.id,seed:lab.seed,elapsed:lab.elapsed,runs:lab.runs.map(r=>{
     const m=runMetrics(r);return {label:r.label,trials:m.trials,discoveries:m.discoveries,mean:m.mean};
-  })});
-  history=history.slice(-12);schedule();
+  })};
+  const index=recordedRun?history.indexOf(recordedRun):-1;
+  if(index<0)history.push(entry);else history[index]=entry;
+  recordedRun=entry;history=history.slice(-12);schedule();
 }
 function startLab(id:Experiment,paused=false){
   rememberRun();selected=null;feeding=false;labPicking=false;
-  lab=createLab(id);lab.paused=paused;persistedLab=false;trails=true;heat=true;
+  lab=createLab(id);lab.paused=paused;recordedRun=undefined;trails=true;heat=true;
   activePanel='lab';view='pond';chrome();showPanel();
 }
 function leaveLab(){
@@ -236,11 +238,11 @@ function showPanel(){
     <select id="experiment">${experiments.map(k=>opt(k,lab!.id)).join('')}</select>
     <p class="hint lab-description">${c[(lab.id+'Text') as keyof Copy]}</p>
     ${lab.runs.length>1?`<label class="sr" for="run-focus">${c.feedingArea}</label><select id="run-focus">${lab.runs.map((r,i)=>`<option value="${i}" ${i===lab!.focus?'selected':''}>${label(r.label)}</option>`).join('')}</select>`:''}
-    <div class="lab-clock" id="lab-clock"></div><div id="lab-metrics"></div>
-    <div class="row"><button data-action="lab-toggle" id="lab-toggle">${lab.paused?c.resume:c.pause}</button>
+    <div class="lab-clock" id="lab-clock"></div>
+    <div class="row lab-playback"><button data-action="lab-toggle" id="lab-toggle">${lab.paused?c.resume:c.pause}</button>
     ${button('reset','lab-reset')}${button('replay','lab-replay')}
     <label><span class="sr">${c.speed}</span><select id="lab-speed" aria-label="${c.speed}">${[1,2,4].map(n=>`<option value="${n}" ${n===lab!.rate?'selected':''}>${n}×</option>`).join('')}</select></label></div>
-    <div class="row">${button('feedLab','lab-feed')}${button('pickPlace','lab-pick','explore',labPicking?'accent':'')}
+    <div id="lab-metrics"></div><div class="row">${button('feedLab','lab-feed')}${button('pickPlace','lab-pick','explore',labPicking?'accent':'')}
     <button data-action="trails" aria-pressed="${trails}">${c.trails}</button><button data-action="heat" aria-pressed="${heat}">${c.heat}</button></div>
     <p class="hint">${c.discovery}</p><p class="hint">${c.replayHint}</p>
     <div class="row">${button('csv','csv')}</div><details><summary>${c.history}</summary>

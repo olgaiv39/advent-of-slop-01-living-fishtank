@@ -177,8 +177,9 @@ try{
     assert.equal(await small.locator('[data-action=draw]').isVisible(),true);
     if(width===1200){
       await phase(small,'blue');
-      await small.addStyleTag({content:'#controls, advent-badge, .language, .hero-button {visibility:hidden}'});
+      const artworkOnly=await small.addStyleTag({content:'#controls, advent-badge, .language, .hero-button {visibility:hidden}'});
       await png(small,'social-preview');
+      await artworkOnly.evaluate(node=>node.remove());
     }
     if(width===390)await screenshot(small,'mobile');
     if(width===768)await screenshot(small,'tablet');

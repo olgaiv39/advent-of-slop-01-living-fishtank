@@ -66,7 +66,8 @@ export class Scene{
     if(tex)this.textures.set(id,tex);else this.textures.delete(id);
   }
   texture(f:Fish):FishTexture|undefined{
-    const im=f.species?species.get(f.species):undefined;
+    const speciesId=f.species??(f.id.startsWith('lab-')?'roach':null);
+    const im=speciesId?species.get(speciesId):undefined;
     return loaded(im)?{image:im,width:im.naturalWidth,height:im.naturalHeight,axis:.52}:this.textures.get(f.id);
   }
   project(p:Point){
