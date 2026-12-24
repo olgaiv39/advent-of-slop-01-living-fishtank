@@ -110,12 +110,22 @@ try{
   await by(page,'close-panel').click();await by(page,'collection').click();
   const config=await grab(page,page.locator('[data-action^="json:"]').first(),'amberwake.fish.json');
   assert.equal(JSON.parse(config).fish.name,'Amberwake');
-  await grab(page,page.locator('[data-action^="png:"]').first(),'drawing.png',[640,360]);
+  const drawing=await grab(page,page.locator('[data-action^="png:"]').first(),'drawing.png',[640,360]);
   await grab(page,page.locator('[data-action^="portrait:"]').first(),'portrait.png',[1500,1000]);
   await page.locator('[data-action^="edit:"]').first().click();await page.locator('#fish-name').fill('Amberwake II');
   await page.waitForFunction(()=>document.querySelector('#ink').getContext('2d').getImageData(260,175,1,1).data[3]>0);
   await tool(page,'release').click();assert.equal(await page.locator('#panel h2').textContent(),'Amberwake II');
   await by(page,'close-panel').click();
+  await by(page,'draw').click();
+  for(const name of ['bullhead','carp','shoal','imaginary']){
+    await page.locator('#outline').selectOption(name);assert.ok(await alpha(page)>4000);
+  }
+  await tool(page,'clear').click();assert.equal(await alpha(page),0);
+  await page.locator('#ink').focus();await page.keyboard.press('ArrowRight');await page.keyboard.press('Space');
+  assert.ok(await alpha(page)>20);
+  await page.locator('#image-file').setInputFiles({name:'drawing.png',mimeType:'image/png',buffer:drawing});
+  await page.waitForFunction(()=>document.querySelector('#ink').getContext('2d').getImageData(270,175,1,1).data[3]>15);
+  await by(page,'close').click();
   await by(page,'postcard').click();await page.locator('#caption').fill('The water remembers.');
   await grab(page,by(page,'download'),'personal-postcard.png',[2400,1500]);
   await by(page,'close').click();
@@ -126,7 +136,8 @@ try{
   await page.keyboard.press('Escape');assert.equal(await page.locator('#controls').isVisible(),true);
   await by(page,'lab').click();
   await page.locator('#lab-speed').selectOption('4');
-  await page.waitForFunction(()=>Number(document.querySelector('#stage').dataset.tick)>520);
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.fish==='4');
+  await page.waitForFunction(()=>Number(document.querySelector('#stage').dataset.tick)>800);
   await screenshot(page,'behaviour-lab');
   await by(page,'lab-toggle').click();assert.match(await page.locator('#lab-clock').textContent(),/Paused/);
   await by(page,'lab-reset').click();assert.match(await page.locator('#lab-clock').textContent(),/0 \/ 65/);
@@ -164,7 +175,11 @@ try{
     const {ctx:smallCtx,page:small}=await start({width,height},{hasTouch:touch,reducedMotion:width===375?'reduce':'no-preference'});
     assert.equal(await small.locator('#stage').evaluate(x=>x.scrollWidth),width);
     assert.equal(await small.locator('[data-action=draw]').isVisible(),true);
-    if(width===1200){await phase(small,'blue');await png(small,'social-preview');}
+    if(width===1200){
+      await phase(small,'blue');
+      await small.addStyleTag({content:'#controls, advent-badge, .language, .hero-button {visibility:hidden}'});
+      await png(small,'social-preview');
+    }
     if(width===390)await screenshot(small,'mobile');
     if(width===768)await screenshot(small,'tablet');
     await by(small,'draw').click();
@@ -172,14 +187,28 @@ try{
     if(touch){
       await touchStroke(smallCtx,small);
       assert.ok(await alpha(small)>150,'touch drawing produces ink');
+      await small.locator('[data-colour="#d59451"]').click();
+      await small.locator('[data-tool=fill]').click();
+      await small.locator('#ink').click({position:{x:120,y:85}});
       await small.locator('#fish-name').fill('Kropla');
-      if(width===390)await screenshot(small,'mobile-studio');
+      if(width===390){
+        await tool(small,'release').scrollIntoViewIfNeeded();
+        await screenshot(small,'mobile-studio');
+      }
       await tool(small,'release').click();await small.waitForFunction(()=>document.querySelector('#stage').dataset.fish==='13');
+      await sleep(930);
       await screenshot(small,width===390?'mobile-fish':'mobile-small');
+      if(width===390){
+        await by(small,'close-panel').click();await by(small,'lab').click();
+        await small.locator('#lab-speed').selectOption('4');
+        await small.waitForFunction(()=>document.querySelector('#stage').dataset.fish==='4');
+        await small.waitForFunction(()=>Number(document.querySelector('#stage').dataset.tick)>400);
+        await screenshot(small,'mobile-lab');
+      }
     }
     await smallCtx.close();
   }
   assert.deepEqual(errors,[]);
   console.log('Chromium passed at 1440×900, 1280×800, 768×1024, 390×844, 375×667 and 1200×630');
-  console.log('Mouse and CDP touch drawing, fill, eraser, landmarks, edit/release, time modes, feeding, all lab modes, fullscreen, EN/PL, restored artwork, PNG/JSON/CSV and badge share');
+  console.log('Mouse, keyboard and CDP touch drawing, outline presets, image import, fill, eraser, landmarks, edit/release, lighting, feeding, all lab modes, fullscreen, EN/PL, restored artwork, PNG/JSON/CSV and badge share');
 }finally{await browser.close();}

@@ -32,6 +32,7 @@ let feeding=false,labPicking=false, trails=false, heat=false, following=true, re
 let lastAction=0, toastTimer=0, frames=0, persistedLab=false, seq=0, saveWait=0, saveQueued=false, saving=false, warned=false;
 let dialogMode:'studio'|'residents'|'collection'|'postcard'|'explore'|null=null, dialogOrigin:HTMLElement|null=null;
 let activePanel:'profile'|'lab'|null=null;
+let labHeat:number[]|undefined;
 const tr=()=>copy[settings.lang];
 const label=(k:string)=>tr()[k as keyof Copy]??k;
 const number=(n:number,digits=0)=>n.toLocaleString(settings.lang,{maximumFractionDigits:digits});
@@ -46,6 +47,10 @@ const activeWorld=()=>lab?.runs[lab.focus]?.world??home;
 const find=()=>home.fish.find(f=>f.id===selected);
 const display=(f:Fish)=>f.species?residentsCopy[f.species].title[settings.lang]:f.name;
 function toast(key:keyof Copy){
+  if(dialog.open&&['badFish','full','exportError','limit'].includes(key)){
+    const alert=body.querySelector<HTMLElement>('.dialog-status')??document.createElement('p');
+    alert.className='dialog-status';alert.role='status';alert.textContent=tr()[key];body.prepend(alert);return;
+  }
   q('#toast').textContent=tr()[key];q('#toast').classList.add('visible');
   clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>q('#toast').classList.remove('visible'),3500);
 }
@@ -86,7 +91,7 @@ function upsert(d:Draft){
   const record=updateCustom({id,name,trait,profile,seed,image:d.image,marks:d.marks,size,x:f.x,y:f.y,heading:f.heading,distance:0,memory:f.memory,history:[]},f);
   customs=old?customs.map(c=>c.id===id?record:c):[...customs,record];scene.setTexture(id,d.texture);
   if(lab)leaveLab();
-  closeDialog();selectFish(f.id,!reduced);schedule();toast(old?'saved':'released');return true;
+  closeDialog();selectFish(f.id);schedule();toast(old?'saved':'released');return true;
 }
 const studio=new Studio(body,upsert);
 void scene.ready.then(()=>{ready=true;stage.dataset.ready='true';});
@@ -133,10 +138,11 @@ function setTime(value:string){
   if(settings.time!=='auto')settings.hour=lightHours[settings.time];
   if(!lab)home.hour=settings.hour;schedule();
 }
-function showDialog(mode:NonNullable<typeof dialogMode>,trigger?:HTMLElement){
+function showDialog(mode:NonNullable<typeof dialogMode>,trigger?:HTMLElement,existing?:Custom){
   if(!dialog.open){dialogOrigin=trigger??(document.activeElement as HTMLElement);dialog.showModal();}
-  dialogMode=mode;dialog.dataset.mode=mode;renderDialog();
-  if(mode==='studio')void studio.open(tr());
+  dialogMode=mode;dialog.dataset.mode=mode;
+  renderDialog();
+  if(mode==='studio')void studio.open(tr(),existing);
   q('#dialog-heading button').focus();
 }
 function closeDialog(){if(dialog.open)dialog.close();dialogMode=null;dialogOrigin?.focus();}
@@ -243,7 +249,7 @@ function showPanel(){
   if(lab){
     q<HTMLSelectElement>('#experiment').onchange=e=>startLab((e.target as HTMLSelectElement).value as Experiment);
     const focus=q<HTMLSelectElement>('#run-focus');
-    if(focus)focus.onchange=e=>{if(lab)lab.focus=Number((e.target as HTMLSelectElement).value);};
+    if(focus)focus.onchange=e=>{if(lab){lab.focus=Number((e.target as HTMLSelectElement).value);updatePanel();}};
     q<HTMLSelectElement>('#lab-speed').onchange=e=>{if(lab)lab.rate=Number((e.target as HTMLSelectElement).value);};
   }
   updatePanel();
@@ -254,8 +260,9 @@ function updatePanel(){
   if(lab){
     q('#lab-clock').textContent=`${lab.done?c.done:lab.paused?c.paused:c.running} · ${number(lab.elapsed,1)} / 65 ${c.seconds}`;
     q('#lab-toggle').textContent=lab.paused?c.resume:c.pause;
-    const items=lab.runs.map(r=>{
+    const items=lab.runs.map((r,i)=>{
       const m=runMetrics(r);
+      if(i===lab!.focus)labHeat=m.heat;
       return `<tr><th scope="row">${label(r.label)}</th><td>${m.discoveries}/${m.trials}</td><td>${m.mean===null?'—':number(m.mean,1)+' '+c.seconds}</td><td>${pct(m.learned)}</td>${lab!.id==='relocate'?'<td>'+pct(m.prior)+'</td>':''}<td>${m.individuals}/${r.world.fish.length}</td></tr>`;
     });
     q('#lab-metrics').innerHTML=`<table><thead><tr><th scope="col"></th><th scope="col" title="${c.found} / ${c.trial}">${c.found}</th><th scope="col">${c.latency}</th><th scope="col">${c.learnedMetric}</th>${lab.id==='relocate'?'<th scope="col">'+c.oldMetric+'</th>':''}<th scope="col">${c.individuals}</th></tr></thead><tbody>${items.join('')}</tbody></table>`;
@@ -333,7 +340,7 @@ document.addEventListener('click',async e=>{
     catch{toast('exportError');}return;
   }
   const data=customs.find(f=>f.id===value),f=home.fish.find(f=>f.id===value);if(!data||!f)return;
-  if(action==='edit'){showDialog('studio',target);void studio.open(tr(),data);return;}
+  if(action==='edit'){showDialog('studio',target,data);return;}
   if(action==='remove'&&confirm(tr().removeQuestion)){
     customs=customs.filter(x=>x.id!==value);home.fish=home.fish.filter(x=>x.id!==value);scene.setTexture(data.id,null);
     if(selected===value){selected=null;activePanel=null;showPanel();}renderDialog();schedule();toast('removed');return;
@@ -365,8 +372,8 @@ function frame(now:number){
   if(!lab)home.hour=settings.time==='auto'?settings.hour:lightHours[settings.time];
   if(ready&&now-renderAt>(reduced?76:(settings.quality==='low'||lowAuto?26:14))){
     const w=activeWorld(),f=find();let layer:number[]|undefined;
-    if(heat)layer=lab?runMetrics(lab.runs[lab.focus]!).heat:f?scene.heat(f,w):undefined;
-    scene.render(w,{view,selected,follow:following,trails,heat:layer,focus:lab?.target,quality:(settings.quality==='low'||lowAuto) ? .64 : 1,frozen:reduced});
+    if(heat)layer=lab?labHeat:f?scene.heat(f,w):undefined;
+    scene.render(w,{view:lab&&canvas.clientWidth<630?'water':view,selected,follow:following,trails,heat:layer,focus:lab?.target,quality:(settings.quality==='low'||lowAuto) ? .64 : 1,frozen:reduced});
     if(dialogMode==='studio')studio.animate(now/1000,reduced);
     renderAt=now;frames++;
   }

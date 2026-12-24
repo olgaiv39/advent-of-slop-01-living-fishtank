@@ -29,6 +29,7 @@ export class Studio {
   private mark:keyof Landmarks='head';
   private removeBg=true;
   private message:keyof Copy|null=null;
+  private session=0;
   constructor(private host:HTMLElement,private commit:(draft:Draft)=>boolean){
     this.ink.width=DRAW_W;this.ink.height=DRAW_H;this.ink.id='ink';this.ink.tabIndex=0;
     this.ctx=this.ink.getContext('2d',{willReadFrequently:true})!;
@@ -65,6 +66,7 @@ export class Studio {
     });
   }
   async open(c:Copy,existing?:Custom){
+    const session=++this.session;
     this.id=existing?.id;this.name=existing?.name??'';this.trait=existing?.trait??'surprise';
     this.before=[];this.after=[];this.mode='pen';this.marks=structuredClone(existing?.marks??defaultMarks);
     this.ctx.clearRect(0,0,DRAW_W,DRAW_H);this.tex=null;this.dirty=true;this.message=null;
@@ -72,13 +74,14 @@ export class Studio {
     if(existing){
       try{
         const img=await decodeImage(existing.image);
-        if(this.id!==existing.id)return;
+        if(this.session!==session)return;
         this.ctx.drawImage(img,0,0,DRAW_W,DRAW_H);this.dirty=true;
       }catch{this.status('badFile',c);}
     }
   }
   private read(){return this.ctx.getImageData(0,0,DRAW_W,DRAW_H);}
   private checkpoint(){
+    if(this.message){this.message=null;const status=this.host.querySelector('.studio-status');if(status)status.textContent='';}
     this.before.push(this.read());if(this.before.length>18)this.before.shift();
     this.after=[];this.historyButtons();
   }
@@ -194,10 +197,11 @@ export class Studio {
     const file=this.host.querySelector<HTMLInputElement>('#image-file')!;
     this.host.querySelector<HTMLInputElement>('#remove-bg')!.onchange=e=>{this.removeBg=(e.target as HTMLInputElement).checked;};
     file.onchange=async()=>{
-      const f=file.files?.[0];file.value='';if(!f)return;
+      const session=this.session,f=file.files?.[0];file.value='';if(!f)return;
       try{
         if(!/^image\/(png|jpeg|webp)$/.test(f.type)||f.size>20_000_000)throw Error();
         const img=await decodeImage(f),s=Math.min((DRAW_W-24)/img.width,(DRAW_H-24)/img.height);
+        if(this.session!==session||!this.ink.isConnected)return;
         this.checkpoint();this.ctx.clearRect(0,0,DRAW_W,DRAW_H);
         this.ctx.drawImage(img,(DRAW_W-img.width*s)/2,(DRAW_H-img.height*s)/2,img.width*s,img.height*s);
         if(this.removeBg){const data=this.read();removePaper(data.data,DRAW_W,DRAW_H);this.ctx.putImageData(data,0,0);}

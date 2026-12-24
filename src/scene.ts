@@ -212,10 +212,10 @@ export class Scene{
     if(this.canvas.width!==W||this.canvas.height!==H){this.canvas.width=W;this.canvas.height=H;}
     const wide=cw/ch,baseScale=Math.max(cw/WIDTH,ch/HEIGHT);
     const view=options.view??'pond',f=w.fish.find(f=>f.id===options.selected);
-    let goal:Camera={x:wide<1?.60*WIDTH:WIDTH/2,y:Math.min(HEIGHT/2,ch/baseScale/2+8),zoom:1};
+    let goal:Camera={x:wide<1?.70*WIDTH:WIDTH/2,y:Math.min(HEIGHT/2,ch/baseScale/2+8),zoom:1};
     if(view==='water')goal={x:wide<1?975:850,y:587,zoom:1.25};
     if(view==='bed')goal={x:wide<1?1190:1090,y:753,zoom:1.62};
-    if(f&&options.follow)goal={x:f.x,y:f.y,zoom:1.47};
+    if(f&&options.follow)goal={x:f.x,y:f.y+(wide<.8?ch*.17/(baseScale*1.47):0),zoom:1.47};
     const s=options.frozen?1:.066;
     this.camera.x=lerp(this.camera.x,goal.x,s);this.camera.y=lerp(this.camera.y,goal.y,s);this.camera.zoom=lerp(this.camera.zoom,goal.zoom,s);
     const scale=baseScale*this.camera.zoom;

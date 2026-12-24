@@ -208,3 +208,20 @@ input[type=range] { width: 68px; accent-color: #e6bc81; }
   #panel { bottom: 65px; max-height: calc(100% - 110px); }
 }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior:auto !important; transition-duration:0ms !important; } }
+.dialog-status { color: #ffcd9e; padding: 8px 10px; border: 1px solid #dcb28461; border-radius: 4px; background: #d0956220; }
+@media (max-width: 630px) {
+  #stage[data-lab=true] #pond { height: 54%; }
+  #stage[data-lab=true] #panel { top: 54%; max-height: none; bottom: 116px; }
+  #stage[data-lab=true] #site-header { pointer-events:none; }
+}
+@media (max-width: 630px) {
+  #stage[data-panel=profile] #panel { padding: 11px 12px; }
+  #panel #profile-stats { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 0 11px; }
+  #profile-stats > div { align-items: start; font-size: .73rem; }
+  #profile-stats .activity { grid-column: 1/-1; }
+  #profile-stats dd { overflow-wrap: anywhere; }
+  #panel .row { gap: 4px; }
+  #panel .row button { padding-inline: 8px; }
+  #toast { bottom: auto; top: max(101px, env(safe-area-inset-top)); }
+  .palette select { flex-basis: 110px; }
+}

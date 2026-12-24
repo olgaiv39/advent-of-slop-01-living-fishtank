@@ -28,7 +28,7 @@ export type Fish={
   id:string;name:string;trait:Trait;profile:Profile;species?:Species;seed:number;
   x:number;y:number;heading:number;turn:number;speed:number;size:number;phase:number;z:number;
   activity:Activity;distance:number;birth:number;memory:number[];history:Reward[];
-  hunger:number;target:Point;timer:number;random:()=>number;path:Point[];pathAt:number; cue:number;
+  hunger:number;target:Point;timer:number;random:()=>number;path:Point[];pathAt:number; cue:number; cueTarget:Point|null;
 };
 export type Food=Point&{id:number;born:number;amount:number;initial:number;first:number|null};
 export type Pulse=Point&{t:number;kind:'release'|'touch'|'food'};
@@ -65,7 +65,7 @@ export function decayMemory(memory:number[],dt:number){
 }
 export function preferences(fish:Fish,hour:number){
   const offset=phaseBank(hour);
-  return Array.from({length:CELLS},(_,i)=>(fish.memory[i+offset]??0)+.29*(fish.memory[i+(offset?0:CELLS)]??0));
+  return Array.from({length:CELLS},(_,i)=>clamp((fish.memory[i+offset]??0)+.29*(fish.memory[i+(offset?0:CELLS)]??0)));
 }
 export function world(fish:Fish[]=[],hour=18.8,social=true):World{
   return {fish,food:[],pulses:[],visits:[],time:0,ticks:0,hour,social,nextFood:1};
@@ -87,7 +87,7 @@ export function createFish(id:string,name:string,trait:Trait,seed:number,p:Point
   return {id,name,trait,seed,profile,...start,species:opts.species,heading:random()*TAU,turn:0,
     speed:profile.speed*.62,size:opts.size??110,phase:random()*TAU,z:.22+random()*.72,activity:'wander',distance:0,
     birth:opts.birth??-20,memory:emptyMemory(),history:[],hunger:.66,target:legalPoint(start.x+100,start.y-12),
-    timer:.6+random()*2,random,path:[],pathAt:0,cue:0};
+    timer:.6+random()*2,random,path:[],pathAt:0,cue:0,cueTarget:null};
 }
 const residentSpecs:readonly [Species,Trait,number,number,number][]=[
   ['bullhead','shy',.67,.82,187],['carp','independent',.73,.65,171],['carp','curious',.42,.51,144],
@@ -165,7 +165,7 @@ function move(w:World,f:Fish,dt:number,light:number){
   let tx=f.target.x,ty=f.target.y,activity=f.activity;
   const food=senseFood(w,f);
   if(food){
-    tx=food.x;ty=food.y;activity='seek';
+    tx=food.x;ty=food.y;activity='seek';f.cue=1.5;f.cueTarget=food;
     if(distance(f,food)<29&&f.hunger>.25){
       food.amount-=1;
       if(food.first===null)food.first=w.time-food.born;
@@ -194,9 +194,10 @@ function move(w:World,f:Fish,dt:number,light:number){
         }
         if(!food&&w.social&&d<185&&d>15&&p.social>.47&&other.profile.social>.41){
           alignX+=Math.cos(other.heading);alignY+=Math.sin(other.heading);cohesionX+=ox/150;cohesionY+=oy/150;neighbours++;
-          if(other.cue>0){
-            vx+=.37*p.social*Math.cos(other.heading);
-            vy+=.37*p.social*Math.sin(other.heading);
+          if(other.cue>0&&other.cueTarget){
+            const cx=other.cueTarget.x-f.x,cy=other.cueTarget.y-f.y;
+            const span=Math.max(35,Math.hypot(cx,cy));
+            vx+=.42*p.social*cx/span;vy+=.42*p.social*cy/span;
           }
         }
       }
