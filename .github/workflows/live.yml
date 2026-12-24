@@ -1,0 +1,69 @@
+name: Verify the published After Hours aquarium
+on:
+  push:
+    branches: [after-hours-live]
+permissions:
+  contents: read
+jobs:
+  verify-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VITE_SITE_URL: https://olgaiv39.github.io/advent-of-slop-01-living-fishtank
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Confirm the live production files match main
+        run: |
+          echo "Expected commit $(git rev-parse HEAD)"
+          for attempt in $(seq 1 36); do
+            if curl -fsSL "${VITE_SITE_URL}/?qa=${GITHUB_RUN_ID}-${attempt}" -o /tmp/pond-live-index && cmp dist/index.html /tmp/pond-live-index; then
+              break
+            fi
+            sleep 4
+          done
+          cmp dist/index.html /tmp/pond-live-index
+          for asset in preview.png fish.svg art/night.webp art/day.webp art/species/bullhead.webp $(find dist/assets -type f | sed 's@^dist/@@'); do
+            curl -fsSL "${VITE_SITE_URL}/${asset}" -o /tmp/pond-live-asset
+            cmp "dist/${asset}" /tmp/pond-live-asset
+          done
+          echo "Live HTML, hashed JS/CSS, preview and illustration assets match this build."
+      - name: Draw and release on the public website
+        run: |
+          npm install --prefix "$RUNNER_TEMP/after-browser" --no-save playwright@1.58.2
+          CHROME_BIN="$(which google-chrome)" MODE_PATH="$RUNNER_TEMP/after-browser/node_modules/playwright/index.mjs" node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const {chromium}=await import(process.env.MODE_PATH);
+          const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
+          const page=await browser.newPage({viewport:{width:1280,height:800}});
+          const errors=[];
+          page.on('pageerror',e=>errors.push(e.message));
+          await page.goto(process.env.VITE_SITE_URL+'/?lang=pl');
+          await page.waitForSelector('#stage[data-ready=true][data-restored=true]');
+          assert.equal(await page.locator('html').getAttribute('lang'),'pl');
+          const start=Number(await page.locator('#stage').getAttribute('data-tick'));
+          await page.waitForFunction(t=>Number(document.querySelector('#stage').dataset.tick)>t+10,start);
+          await page.locator('[data-action=draw]').click();
+          await page.locator('#outline').selectOption('carp');
+          await page.locator('#fish-name').fill('Północ');
+          await page.locator('[data-studio=release]').click();
+          await page.waitForFunction(()=>document.querySelector('#stage').dataset.fish==='13');
+          assert.match(await page.locator('#panel h2').textContent(),/Północ/);
+          await page.waitForTimeout(500);
+          await page.reload();
+          await page.waitForFunction(()=>document.querySelector('#stage').dataset.fish==='13');
+          await page.locator('[data-action=lab]').click();
+          await page.locator('#experiment').selectOption('crowd');
+          assert.equal(await page.locator('#lab-metrics tr').count(),3);
+          assert.deepEqual(errors,[]);
+          await browser.close();
+          console.log('Live Chromium smoke passed: Polish, animation, original fish release, reload persistence, paired lab.');
+          JS
