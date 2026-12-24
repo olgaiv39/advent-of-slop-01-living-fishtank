@@ -1,0 +1,91 @@
+import type { Language } from './storage.ts';
+import type { Species } from './world.ts';
+
+const en={
+  title:'Beneath the Palace', edition:'After Hours', subtitle:'Draw a fish. Give it a life.', location:'ROYAL ŁAZIENKI · WARSAW',
+  draw:'Draw your fish', explore:'Explore the pond', residents:'Meet the residents', lab:'Behaviour lab', fullscreen:'Fullscreen',
+  close:'Close', back:'Return to pond', pond:'Palace & pond', water:'Open water', bed:'Pond floor', time:'Light', auto:'Passing hours',
+  morning:'Morning', day:'Daylight', gold:'Golden hour', blue:'Blue hour', midnight:'Midnight', feed:'Feed', feedHint:'Choose a spot in the water, or press Enter to feed in the centre.', fed:'A small offering of food is drifting down.',
+  collection:'Your fish', empty:'Your drawings will live here after release.', exports:'Postcard', hide:'Hide controls', show:'Show controls',
+  visitor:'Visitor drawing', resident:'Illustrated resident', doc:'Observed in Royal Łazienki', representative:'Representative freshwater species', note:'This is an illustrated composite of park habitats. Fish movements and learning are illustrative simulations.',
+  companion:'Explore the ecosystem of Royal Łazienki', follow:'Follow', stopFollow:'Stop following', trails:'Trails', heat:'Memory map',
+  recent:'Recent feeding locations', area:'Preferred depth', top:'Upper water', middle:'Midwater', bottom:'Near the bed', distance:'Distance travelled', units:'sim units', memory:'Learned preference', none:'None yet',
+  curious:'Curious', shy:'Shy', social:'Social', independent:'Independent', adventurous:'Adventurous', surprise:'Surprise me',
+  wander:'Exploring', school:'Swimming with others', seek:'Looking for food', rest:'Resting near shelter', learned:'Checking a familiar spot', avoid:'Giving something room', inspect:'Investigating',
+  quality:'Effects', low:'Lightweight', speed:'Speed', pause:'Pause', resume:'Resume', reset:'Reset', replay:'Replay',
+  pen:'Brush', eraser:'Eraser', fill:'Fill', brushColor:'Brush colour', width:'Width', undo:'Undo', redo:'Redo', clear:'Clear',
+  outline:'Start from an outline', bullhead:'Bullhead', carp:'Carp', shoal:'Schooling fish', imaginary:'Imaginary fish',
+  importArt:'Import image', paper:'Remove light paper background', instructions:'Draw with the head on the left and tail on the right, or mark them yourself.',
+  ink:'Drawing surface. Use the pointer, or arrow keys and Space to paint.', landmarks:'Adjust landmarks', head:'Head', tail:'Tail', centre:'Body centre', flip:'Reverse direction',
+  markHint:'Choose a landmark, then click the drawing or use the arrow keys and Space.', fishName:'Fish name', nameHint:'e.g. Juniper', personality:'Personality',
+  preview:'Swim preview', release:'Release into the pond', edit:'Edit drawing', save:'Save changes', rename:'Rename', remove:'Remove',
+  noInk:'Draw or import something first.', badFile:'The file could not be opened. Try a PNG, JPEG or WebP under 20 MB.', badFish:'This fish file could not be read.',
+  full:'The pond has room for 20 visitor fish. Remove one before releasing another.', released:'Your fish has joined the pond.',
+  saved:'Changes saved.', removed:'Fish removed.', limit:'Storage is unavailable or full. Export your fish before closing this page.',
+  resetPond:'Reset personal aquarium', resetQuestion:'Remove your fish, saved settings and experiment history from this browser?', removeQuestion:'Remove this fish from the pond?',
+  importFish:'Import fish JSON', fishJson:'Fish JSON', drawingPng:'Original PNG', portrait:'Fish portrait', download:'Download postcard',
+  caption:'Optional caption', postcardHint:'Capture the current light and all the fish in the pond.', exportError:'Could not create the file.',
+  ready:'The pond is ready.', help:'Fish and drawings stay in this browser. You can export copies at any time.',
+  labNote:'Illustrative behaviour in a separate pond. Results do not describe wild fish.',
+  remember:'Do fish remember?', relocate:'Change of habit', crowd:'Follow the crowd', personalities:'Personality matters',
+  rememberText:'Food returns to the same place. Watch first arrivals and the memory map for a developing preference.',
+  relocateText:'The feeder moves after 29 simulation seconds. Compare the old and new locations as memories fade and reform.',
+  crowdText:'Both groups start from the same seed. In one, fish notice others approaching food. Switch groups to compare.',
+  personalitiesText:'Curious, shy and independent fish start in the same position and receive the same feeding schedule.',
+  trial:'Food drops', found:'Discovered', latency:'Mean first arrival', learnedMetric:'Current preference', oldMetric:'Previous preference', individuals:'Fish that found food',
+  withSocial:'Social cues on', withoutSocial:'Social cues off', cohort:'Study group', seconds:'s', history:'Previous runs', noRuns:'No runs saved yet.',
+  feedLab:'Feed here', pickPlace:'Move feeder', csv:'Download CSV', done:'Run complete', running:'Running', paused:'Paused', replayHint:'Reset pauses the same seed. Replay starts it again.',
+  discovery:'First arrival is measured from feeding to the first fish reaching it. Preference is a bounded reward score, not a probability.',
+  noRecent:'This fish has not found food yet.', drawingLocal:'No uploads. Your drawing stays on this device.', feedingArea:'Food locations'
+};
+const pl:Record<keyof typeof en,string>={
+  title:'Pod powierzchnią Łazienek', edition:'Po zmroku', subtitle:'Narysuj rybę. Daj jej życie.', location:'ŁAZIENKI KRÓLEWSKIE · WARSZAWA',
+  draw:'Narysuj rybę', explore:'Odkryj staw', residents:'Poznaj mieszkańców', lab:'Laboratorium zachowań', fullscreen:'Pełny ekran',
+  close:'Zamknij', back:'Wróć do stawu', pond:'Pałac i staw', water:'Otwarta woda', bed:'Dno stawu', time:'Światło', auto:'Upływ czasu',
+  morning:'Poranek', day:'Dzień', gold:'Złota godzina', blue:'Błękitna godzina', midnight:'Północ', feed:'Nakarm', feedHint:'Wybierz miejsce w wodzie lub naciśnij Enter, aby podać pokarm na środku.', fed:'Mała porcja pokarmu opada w wodzie.',
+  collection:'Twoje ryby', empty:'Tutaj pojawią się ryby wpuszczone do stawu.', exports:'Pocztówka', hide:'Ukryj sterowanie', show:'Pokaż sterowanie',
+  visitor:'Rysunek gościa', resident:'Ilustrowany mieszkaniec', doc:'Odnotowany w Łazienkach Królewskich', representative:'Przykład gatunku słodkowodnego', note:'Ilustracja łączy różne siedliska parku. Ruch i uczenie się ryb przedstawiono za pomocą modelu poglądowego.',
+  companion:'Odkryj ekosystem Łazienek Królewskich', follow:'Obserwuj', stopFollow:'Zakończ obserwację', trails:'Tory ruchu', heat:'Mapa pamięci',
+  recent:'Ostatnie miejsca żerowania', area:'Preferowana głębokość', top:'Blisko powierzchni', middle:'Toń wodna', bottom:'Przy dnie', distance:'Przebyta odległość', units:'jedn. symulacji', memory:'Wyuczona preferencja', none:'Jeszcze brak',
+  curious:'Ciekawska', shy:'Płochliwa', social:'Towarzyska', independent:'Niezależna', adventurous:'Odważna', surprise:'Niespodzianka',
+  wander:'Bada okolicę', school:'Płynie z innymi', seek:'Szuka pokarmu', rest:'Odpoczywa przy kryjówce', learned:'Sprawdza znajome miejsce', avoid:'Omija przeszkodę', inspect:'Przygląda się',
+  quality:'Efekty', low:'Oszczędne', speed:'Tempo', pause:'Wstrzymaj', resume:'Wznów', reset:'Resetuj', replay:'Powtórz',
+  pen:'Pędzel', eraser:'Gumka', fill:'Wypełnij', brushColor:'Kolor pędzla', width:'Grubość', undo:'Cofnij', redo:'Ponów', clear:'Wyczyść',
+  outline:'Zacznij od konturu', bullhead:'Sumik karłowaty', carp:'Karp', shoal:'Ryba ławicowa', imaginary:'Ryba z wyobraźni',
+  importArt:'Wczytaj obraz', paper:'Usuń jasne tło papieru', instructions:'Narysuj głowę po lewej, a ogon po prawej lub wskaż ich położenie.',
+  ink:'Pole rysunku. Możesz rysować wskaźnikiem lub użyć strzałek i spacji.', landmarks:'Ustaw punkty', head:'Głowa', tail:'Ogon', centre:'Środek ciała', flip:'Odwróć kierunek',
+  markHint:'Wybierz punkt i wskaż miejsce na rysunku. Możesz też użyć strzałek i spacji.', fishName:'Imię ryby', nameHint:'np. Jałowiec', personality:'Usposobienie',
+  preview:'Podgląd pływania', release:'Wpuść do stawu', edit:'Edytuj rysunek', save:'Zapisz zmiany', rename:'Zmień imię', remove:'Usuń',
+  noInk:'Najpierw coś narysuj lub wczytaj obraz.', badFile:'Nie udało się otworzyć pliku. Wybierz PNG, JPEG lub WebP poniżej 20 MB.', badFish:'Nie udało się odczytać tego pliku ryby.',
+  full:'W stawie zmieści się 20 narysowanych ryb. Usuń jedną przed wpuszczeniem kolejnej.', released:'Twoja ryba pływa już w stawie.',
+  saved:'Zapisano zmiany.', removed:'Usunięto rybę.', limit:'Pamięć jest niedostępna lub pełna. Wyeksportuj ryby przed zamknięciem strony.',
+  resetPond:'Wyczyść własne akwarium', resetQuestion:'Usunąć ryby, ustawienia i historię doświadczeń z tej przeglądarki?', removeQuestion:'Usunąć tę rybę ze stawu?',
+  importFish:'Wczytaj rybę z JSON', fishJson:'Ryba w JSON', drawingPng:'Oryginalny PNG', portrait:'Portret ryby', download:'Pobierz pocztówkę',
+  caption:'Opcjonalny podpis', postcardHint:'Zachowaj aktualne oświetlenie i ryby w stawie.', exportError:'Nie udało się utworzyć pliku.',
+  ready:'Staw jest gotowy.', help:'Ryby i rysunki pozostają w tej przeglądarce. W każdej chwili możesz pobrać ich kopie.',
+  labNote:'Poglądowe zachowanie w osobnym stawie. Wyniki nie opisują dzikich ryb.',
+  remember:'Czy ryby pamiętają?', relocate:'Zmiana przyzwyczajeń', crowd:'W ślad za grupą', personalities:'Usposobienie ma znaczenie',
+  rememberText:'Pokarm pojawia się w tym samym miejscu. Obserwuj czasy dotarcia i pojawiającą się preferencję na mapie pamięci.',
+  relocateText:'Miejsce karmienia zmienia się po 29 sekundach symulacji. Porównaj, jak dawna preferencja słabnie, a nowa się tworzy.',
+  crowdText:'Grupy startują z tym samym ziarnem losowym. W jednej ryby dostrzegają, że inne zbliżają się do pokarmu. Przełącz grupę, aby porównać.',
+  personalitiesText:'Ryby ciekawska, płochliwa i niezależna zaczynają z tego samego miejsca i mają ten sam harmonogram karmienia.',
+  trial:'Porcje pokarmu', found:'Odnalezione', latency:'Średni czas dotarcia', learnedMetric:'Obecna preferencja', oldMetric:'Dawna preferencja', individuals:'Ryby, które znalazły pokarm',
+  withSocial:'Z sygnałami społecznymi', withoutSocial:'Bez sygnałów społecznych', cohort:'Badana grupa', seconds:'s', history:'Poprzednie próby', noRuns:'Brak zapisanych prób.',
+  feedLab:'Nakarm tutaj', pickPlace:'Przenieś karmisko', csv:'Pobierz CSV', done:'Koniec próby', running:'W toku', paused:'Wstrzymano', replayHint:'Reset wstrzymuje tę samą próbę. Powtórzenie uruchamia ją od nowa.',
+  discovery:'Czas dotarcia liczy się od podania pokarmu do chwili, gdy znajdzie go pierwsza ryba. Preferencja to ograniczona punktacja nagrody, a nie prawdopodobieństwo.',
+  noRecent:'Ta ryba jeszcze nie znalazła pokarmu.', drawingLocal:'Bez wysyłania plików. Rysunek pozostaje na tym urządzeniu.', feedingArea:'Miejsca karmienia'
+};
+export const copy={en,pl};
+export type Copy=typeof en;
+export const urlCompanion='https://olgaiv39.github.io/advent-of-slop-22-pocket-ecosystem/';
+export const survey='https://www.lazienki-krolewskie.pl/public/upload/download/BIOBLITZ_2025.pdf';
+export const museum='https://blog.lazienki-krolewskie.pl/pl/post/slady-fauny-lazienkowskiej-misz-masz-gatunkowy';
+export const residentsCopy:Record<Species,{title:Record<Language,string>;latin:string;note:Record<Language,string>;url:string|null}>={
+  bullhead:{title:{en:'Brown bullhead',pl:'Sumik karłowaty'},latin:'Ameiurus nebulosus',note:{en:'Surveyed in the Southern Canal. Its barbels explore the pond floor. This introduced North American catfish often shelters by day and forages toward dusk.',pl:'Odnotowany w Kanale Południowym. Wąsikami bada dno. Ten sprowadzony z Ameryki Północnej sumik za dnia często przebywa w ukryciu, a żeruje o zmierzchu.'},url:survey},
+  ruffe:{title:{en:'Eurasian ruffe',pl:'Jazgarz'},latin:'Gymnocephalus cernua',note:{en:'Recorded in the Southern Canal and Southern Pond. This small, spiny perch forages for invertebrates near the bottom.',pl:'Odnotowany w Kanale i Stawie Południowym. Ta mała ryba z rodziny okoniowatych żeruje przy dnie na bezkręgowcach.'},url:survey},
+  monkey:{title:{en:'Monkey goby',pl:'Babka szczupła'},latin:'Neogobius fluviatilis',note:{en:'Recorded in the Southern Canal. It moves along the bed in short excursions, looking for small invertebrates.',pl:'Odnotowana w Kanale Południowym. Przemieszcza się krótkimi odcinkami przy dnie, szukając drobnych bezkręgowców.'},url:survey},
+  tubenose:{title:{en:'Western tubenose goby',pl:'Babka rurkonosa'},latin:'Proterorhinus semilunaris',note:{en:'The survey reports it in the Belvedere Pond. It often keeps close to plants and structure.',pl:'Wykazana w Stawie Belwederskim. Często trzyma się blisko roślin i kryjówek.'},url:survey},
+  carp:{title:{en:'Common carp',pl:'Karp'},latin:'Cyprinus carpio',note:{en:'The park museum lists carp in its ponds. Carp sift through sediment for a varied diet. The listing gives no particular pond for this modelled individual.',pl:'Muzeum wymienia karpia wśród ryb parkowych stawów. Przeszukuje osady w poszukiwaniu pokarmu. Wzmianka nie przypisuje tej modelowej ryby do konkretnego stawu.'},url:museum},
+  roach:{title:{en:'Common roach',pl:'Płoć'},latin:'Rutilus rutilus',note:{en:'An illustrative shoaling resident. Here it uses open water to demonstrate loose schooling.',pl:'Przykładowa ryba ławicowa. W modelu pływa w otwartej wodzie w luźnej grupie.'},url:null},
+  crayfish:{title:{en:'Crayfish',pl:'Rak'},latin:'Decapoda',note:{en:'The park museum mentions crayfish in its waters. This model leaves the species unidentified and keeps it near cover on the bed.',pl:'Muzeum wspomina o rakach w parkowych wodach. Model nie określa gatunku i przedstawia raka szukającego kryjówek przy dnie.'},url:museum}
+};

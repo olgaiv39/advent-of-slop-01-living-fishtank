@@ -1,0 +1,110 @@
+import { MAX_FISH, MEMORY_SIZE, WIDTH, HEIGHT, clamp, createFish, emptyMemory, makeProfile, phases, traits, type Fish, type Phase, type Profile, type Reward, type Trait } from './world.ts';
+import { normalizeLandmarks, type Landmarks } from './drawing.ts';
+
+export type Language='en'|'pl';
+export type Custom={id:string;name:string;image:string;marks:Landmarks;trait:Trait;seed:number;profile:Profile;size:number;memory:number[];history:Reward[];
+  x:number;y:number;heading:number;distance:number};
+export type Settings={lang:Language;time:Phase|'auto';hour:number;quality:'auto'|'low';social:boolean;speed:number};
+export type History={experiment:string;seed:number;elapsed:number;runs:{label:string;trials:number;discoveries:number;mean:number|null}[]};
+export type Save={version:1;savedAt:number;fish:Custom[];settings:Settings;experiments:History[]};
+export const initialSettings:Settings={lang:'en',time:'auto',hour:18.8,quality:'auto',social:true,speed:1};
+const baseName='after-hours-aquarium', key='pond';
+const imagePattern=/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
+const asObject=(x:unknown):Record<string,unknown>|null=>x&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null;
+const number=(x:unknown,low:number,high:number,fallback:number)=>typeof x==='number'&&Number.isFinite(x)?clamp(x,low,high):fallback;
+export const cleanName=(x:unknown)=>typeof x==='string'?Array.from(x.trim().replace(/\s+/gu,' ').replace(/[\x00-\x1f\x7f]/g,'')).slice(0,30).join(''):'';
+export const langFrom=(query:string,fallback:Language='en')=>{
+  const val=new URLSearchParams(query).get('lang');
+  return val==='en'||val==='pl'?val:fallback;
+};
+function validProfile(input:unknown,trait:Trait,seed:number):Profile{
+  const fallback=makeProfile(trait,seed),values=asObject(input);
+  if(!values)return fallback;
+  for(const key of Object.keys(fallback) as (keyof Profile)[]){
+    fallback[key]=number(values[key],key==='speed'?45:.04,key==='speed'?142:1,fallback[key]);
+  }
+  return fallback;
+}
+export function normalizeCustom(data:unknown):Custom|null{
+  const a=asObject(data);
+  if(!a||typeof a.id!=='string'||!/^fish-[a-zA-Z0-9-]{1,60}$/.test(a.id)||typeof a.image!=='string'||a.image.length>2_600_000||!imagePattern.test(a.image))return null;
+  const name=cleanName(a.name), marks=normalizeLandmarks(a.marks),trait=traits.find(t=>t===a.trait);
+  if(!name||!marks||!trait)return null;
+  const seed=Math.floor(number(a.seed,1,0xffffffff,2026));
+  const memory=emptyMemory();
+  if(Array.isArray(a.memory)){
+    for(let i=0;i<MEMORY_SIZE;i++)memory[i]=number(a.memory[i],0,1,0);
+  }
+  const history:Reward[]=Array.isArray(a.history)?a.history.slice(-12).flatMap(v=>{
+    const row=asObject(v);
+    return row&&typeof row.x==='number'&&typeof row.y==='number'&&Number.isFinite(row.x)&&Number.isFinite(row.y)?
+      [{x:clamp(row.x,0,WIDTH),y:clamp(row.y,0,HEIGHT),cell:number(row.cell,0,31,0),t:number(row.t,0,1e9,0)}]:[];
+  }):[];
+  return {id:a.id,name,marks,trait,seed,profile:validProfile(a.profile,trait,seed),image:a.image,memory,history,
+    x:number(a.x,35,WIDTH-35,850),y:number(a.y,304,HEIGHT-73,565),heading:number(a.heading,-1e9,1e9,0),
+    distance:number(a.distance,0,1e12,0),size:number(a.size,61,210,134)};
+}
+export function recover(data:unknown):Save{
+  const a=asObject(data),raw=asObject(a?.settings);
+  const settings:Settings={...initialSettings};
+  if(a?.version!==1||!raw)return {version:1,savedAt:0,fish:[],settings,experiments:[]};
+  settings.lang=raw.lang==='pl'?'pl':'en';settings.time=phases.find(x=>x===raw.time)??'auto';
+  settings.hour=number(raw.hour,0,23.999,18.8);settings.quality=raw.quality==='low'?'low':'auto';
+  settings.social=raw.social!==false;settings.speed=[1,2,4].find(x=>x===raw.speed)??1;
+  const seen=new Set<string>();
+  const fish=Array.isArray(a.fish)?a.fish.slice(0,MAX_FISH).flatMap(d=>{
+    const item=normalizeCustom(d);
+    if(!item||seen.has(item.id))return[];
+    seen.add(item.id);return[item];
+  }):[];
+  const experiments:History[]=Array.isArray(a.experiments)?a.experiments.slice(-12).flatMap(d=>{
+    const x=asObject(d);
+    if(!x||!['remember','relocate','crowd','personalities'].includes(String(x.experiment))||!Array.isArray(x.runs))return [];
+    return [{experiment:String(x.experiment),seed:number(x.seed,0,0xffffffff,4217),elapsed:number(x.elapsed,0,65,0),
+      runs:x.runs.slice(0,3).flatMap(v=>{const r=asObject(v);return r&&typeof r.label==='string'?
+        [{label:r.label.slice(0,24),trials:number(r.trials,0,100,0),discoveries:number(r.discoveries,0,100,0),
+          mean:r.mean===null?null:number(r.mean,0,65,0)}]:[];})}];
+  }):[];
+  return {version:1,savedAt:number(a.savedAt,0,Date.now(),0),fish,settings,experiments};
+}
+export function restoreFish(data:Custom){
+  const f=createFish(data.id,data.name,data.trait,data.seed,data,{size:data.size,profile:{...data.profile}});
+  f.heading=data.heading;f.distance=data.distance;f.memory=[...data.memory];f.history=data.history.map(p=>({...p}));
+  return f;
+}
+export function updateCustom(data:Custom,fish:Fish):Custom{
+  return {...data,x:fish.x,y:fish.y,heading:fish.heading,distance:fish.distance,memory:[...fish.memory],history:fish.history.map(r=>({...r}))};
+}
+export function portable(fish:Custom){
+  return JSON.stringify({format:'after-hours-fish',version:1,fish},null,2);
+}
+export function readPortable(json:string){
+  if(json.length>2_700_000)return null;
+  try {const d=JSON.parse(json);return d.format==='after-hours-fish'&&d.version===1?normalizeCustom(d.fish):null;}
+  catch{return null;}
+}
+export const offlineSeconds=(savedAt:number,now:number)=>clamp((now-savedAt)/1_000,0,8);
+let once:Promise<IDBDatabase>|undefined;
+function db(){
+  return once??=new Promise<IDBDatabase>((ok,fail)=>{
+    const req=indexedDB.open(baseName,1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('records');
+    req.onerror=()=>fail(req.error);req.onblocked=()=>fail(new Error('Storage blocked'));
+    req.onsuccess=()=>ok(req.result);
+  });
+}
+export async function readSave(){
+  const connection=await db();
+  return new Promise<Save>((ok,fail)=>{
+    const read=connection.transaction('records','readonly').objectStore('records').get(key);
+    read.onsuccess=()=>ok(recover(read.result));read.onerror=()=>fail(read.error);
+  });
+}
+export async function writeSave(data:Save){
+  const connection=await db();
+  return new Promise<void>((ok,fail)=>{
+    const tx=connection.transaction('records','readwrite');
+    tx.objectStore('records').put(data,key);
+    tx.oncomplete=()=>ok();tx.onerror=()=>fail(tx.error);tx.onabort=()=>fail(tx.error??new Error('Save interrupted'));
+  });
+}
