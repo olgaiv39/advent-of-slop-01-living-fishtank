@@ -1,11 +1,12 @@
 {
-  "name": "advent-of-slop-entry",
+  "name": "beneath-the-palace-after-hours",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs"
   },
   "packageManager": "pnpm@11.5.2",
   "devDependencies": {

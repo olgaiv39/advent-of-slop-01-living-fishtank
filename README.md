@@ -1,32 +1,30 @@
-# My Advent of AI Slop entry
+# Beneath the Palace: After Hours
 
-A template for [Advent of AI Slop](https://advent-of-slop.quesma.com): one small web page a day, 1 to 24 December
-2026, built with any AI tool and published on your own GitHub Pages. One copy of this template per day.
+**Draw a fish. Give it a life.** An illustrated night pond inspired by Warsaw’s Royal Łazienki. Draw or import a fish, watch the tail bend in the preview, and release it among carp, gobies and a brown bullhead. Feed the pond to see individual fish develop preferences for familiar places.
 
-1. **Use this template** (the green button above) to make your own copy. Owner: you. Visibility: public. Name: the
-   one shown behind the day's door, such as `advent-of-slop-01-living-fishtank`.
-2. Switch on publishing, as below.
-3. Tell your coding agent what you want to build, and give it the instructions shown next to the day's idea.
+[Open the aquarium](https://olgaiv39.github.io/advent-of-slop-01-living-fishtank/) · [Companion ecosystem](https://olgaiv39.github.io/advent-of-slop-22-pocket-ecosystem/) · [Advent of AI Slop, Day 1](https://advent-of-slop.quesma.com/day/1/)
 
-## Publishing
+![Beneath the Palace: After Hours at blue hour](public/preview.png)
 
-Every push to `main` publishes the page at `https://<you>.github.io/<repository>/`. GitHub needs it switched on
-once per repository:
+- **Drawing studio** with mouse, stylus, touch and keyboard input, four editable outlines, local imports, fill, undo and adjustable swim landmarks.
+- **Living pond** with individual fish profiles, a follow camera, five times of day and distraction-free viewing.
+- **Behaviour Lab** with four repeatable experiments on feeding, relocation, social cues and individual differences.
+- **Personal aquarium** saved in this browser. Export a 2400 × 1500 postcard, fish portrait, transparent drawing, portable fish JSON or lab CSV.
+- **English and Polish** via the language switch or `?lang=en` and `?lang=pl`.
 
-- **Settings > Pages > Source: GitHub Actions**
-- or, with the GitHub CLI: `gh api -X POST "repos/{owner}/{repo}/pages" -f build_type=workflow`
+Start with **Draw your fish**. Draw head-left or set the landmarks yourself, then release the preview. Use **Feed** and tap the water, or Tab to the feeding target and press Enter. In the studio, the arrow keys move the drawing cursor, Space places a mark, and Shift + arrows draw a line. Follow residents from their guide and custom fish from **Your fish**.
 
-If a "Publish" run failed before that, open it in the **Actions** tab and press **Re-run all jobs**.
-
-## More
-
-Step by step, from no GitHub account at all: [how to start](https://advent-of-slop.quesma.com/start/).
-
-It is Vite and TypeScript with pnpm, and a workflow that publishes every push to `main`. What you build is yours
-to choose. Details for you and your agent: [AGENTS.md](AGENTS.md).
+## Local development
 
 ```sh
-pnpm install
-pnpm dev      # http://localhost:5173/
+pnpm install --frozen-lockfile
+pnpm test
 pnpm build
+pnpm dev
 ```
+
+[Architecture](docs/architecture.md) · [Behaviour](docs/behaviour.md) · [Drawing and animation](docs/drawing-animation.md) · [Experiments](docs/experiments.md) · [Sources](docs/sources.md) · [Validation](docs/validation.md)
+
+## Credits
+
+Day 1 of Quesma’s Advent of AI Slop, **Living fishtank**. Built with GPT-6 in Codex and OpenAI ImageGen for the winter illustration, using the original Day 22 artwork as a reference. A session-wide token total was unavailable. The [sources](docs/sources.md) distinguish survey records, original artwork and illustrative simulation.
