@@ -28,3 +28,7 @@ pnpm dev
 ## Credits
 
 Day 1 of Quesma’s Advent of AI Slop, **Living fishtank**. Built with GPT-6 in Codex and OpenAI ImageGen for the winter illustration, using the original Day 22 artwork as a reference. A session-wide token total was unavailable. The [sources](docs/sources.md) distinguish survey records, original artwork and illustrative simulation.
+
+## Docker
+
+Run `docker compose up --build` to serve the production build locally. See the [Docker guide](docs/docker.md) for the port, development and validation commands.
