@@ -84,21 +84,47 @@ export function readPortable(json:string){
   catch{return null;}
 }
 export const offlineSeconds=(savedAt:number,now:number)=>clamp((now-savedAt)/1_000,0,8);
+const blocked=new Error('Storage blocked');
 let once:Promise<IDBDatabase>|undefined;
 function db(){
-  return once??=new Promise<IDBDatabase>((ok,fail)=>{
-    const req=indexedDB.open(baseName,1);
-    req.onupgradeneeded=()=>req.result.createObjectStore('records');
-    req.onerror=()=>fail(req.error);req.onblocked=()=>fail(new Error('Storage blocked'));
-    req.onsuccess=()=>ok(req.result);
+  if(once)return once;
+  const req=indexedDB.open(baseName,1);
+  const opening=new Promise<IDBDatabase>((ok,fail)=>{
+    const invalidate=()=>{if(once===opening)once=undefined;};
+    const reject=(error:unknown)=>{invalidate();fail(error);};
+    req.onupgradeneeded=()=>{
+      if(once===opening)req.result.createObjectStore('records');
+      else req.transaction?.abort();
+    };
+    req.onerror=()=>reject(req.error);
+    req.onblocked=()=>reject(blocked);
+    req.onsuccess=()=>{
+      const connection=req.result;
+      if(once!==opening){connection.close();return;}
+      connection.onversionchange=()=>{invalidate();connection.close();};
+      connection.onclose=invalidate;
+      ok(connection);
+    };
   });
+  once=opening;
+  return opening;
 }
-export async function readSave(){
-  const connection=await db();
-  return new Promise<Save>((ok,fail)=>{
-    const read=connection.transaction('records','readonly').objectStore('records').get(key);
-    read.onsuccess=()=>ok(recover(read.result));read.onerror=()=>fail(read.error);
-  });
+type SaveRead={kind:'saved';save:Save}|{kind:'empty'|'open-failed'|'read-failed'|'blocked'};
+export async function readSave():Promise<SaveRead>{
+  let connection:IDBDatabase;
+  try{connection=await db();}
+  catch(error){return {kind:error===blocked?'blocked':'open-failed'};}
+  try{
+    const record=await new Promise<{value:unknown}|null>((ok,fail)=>{
+      const tx=connection.transaction('records','readonly');
+      const read=tx.objectStore('records').openCursor(key);
+      read.onerror=()=>fail(read.error);
+      tx.onerror=()=>fail(tx.error);
+      tx.onabort=()=>fail(tx.error);
+      tx.oncomplete=()=>ok(read.result);
+    });
+    return record?{kind:'saved',save:recover(record.value)}:{kind:'empty'};
+  }catch{return {kind:'read-failed'};}
 }
 export async function writeSave(data:Save){
   const connection=await db();

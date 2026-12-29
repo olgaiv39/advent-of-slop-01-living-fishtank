@@ -54,6 +54,98 @@ const phase=async(page,key)=>{
   await page.locator('#time').selectOption(key);
   await page.waitForFunction(k=>document.querySelector('#stage').dataset.phase===k,key);
 };
+
+async function checkStorageRecovery(viewport,fish,fault){
+  const touch=viewport.width<500;
+  const ctx=await browser.newContext({viewport,hasTouch:touch,reducedMotion:'reduce'});
+  const page=await ctx.newPage();checkErrors(page);
+  const click=locator=>touch?locator.tap():locator.click();
+  const setup=new URL('?storage-fixture',url).href;
+  const stored={version:1,savedAt:1,fish:[{...fish,name:'Stored Amberwake'}],
+    settings:{lang:'en',time:'day',hour:12,quality:'low',social:true,speed:1},
+    experiments:[{experiment:'remember',seed:42,elapsed:20,runs:[]}]};
+  try{
+    await page.route(setup,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Storage fixture</title>'}));
+    await page.goto(setup);
+    await page.evaluate(save=>new Promise((resolve,reject)=>{
+      const request=indexedDB.open('after-hours-aquarium',1);
+      request.onupgradeneeded=()=>request.result.createObjectStore('records');
+      request.onerror=()=>reject(request.error);
+      request.onsuccess=()=>{
+        const db=request.result,tx=db.transaction('records','readwrite');
+        tx.oncomplete=()=>{db.close();resolve();};
+        tx.onabort=()=>{db.close();reject(tx.error);};
+        tx.objectStore('records').put(save,'pond');
+      };
+    }),stored);
+    await page.addInitScript(fault=>{
+      const open=IDBFactory.prototype.open,transaction=IDBDatabase.prototype.transaction;
+      const state={available:false,writes:0};
+      window.recoveryTest=state;
+      IDBFactory.prototype.open=function(name,...args){
+        if(name==='after-hours-aquarium'&&!state.available&&fault==='open')throw new DOMException('Fixture unavailable','SecurityError');
+        return open.call(this,name,...args);
+      };
+      IDBDatabase.prototype.transaction=function(stores,mode,...args){
+        const tx=transaction.call(this,stores,mode,...args);
+        if(this.name==='after-hours-aquarium'){
+          if(mode==='readwrite')state.writes++;
+          if(mode==='readonly'&&!state.available&&fault==='read')queueMicrotask(()=>tx.abort());
+        }
+        return tx;
+      };
+      state.read=()=>new Promise((resolve,reject)=>{
+        const request=open.call(indexedDB,'after-hours-aquarium',1);
+        request.onerror=()=>reject(request.error);
+        request.onsuccess=()=>{
+          const db=request.result,tx=transaction.call(db,'records','readonly');
+          const read=tx.objectStore('records').get('pond');
+          tx.oncomplete=()=>{db.close();resolve(read.result);};
+          tx.onabort=()=>{db.close();reject(tx.error);};
+        };
+      });
+    },fault);
+    await page.goto(url);await ready(page);
+    const warning=page.locator('#storage-message');
+    await warning.filter({hasText:fault==='open'?'Browser storage is unavailable':'could not be read'}).waitFor();
+    const controls=await page.locator('#controls').boundingBox();
+    const status=await page.locator('#storage-feedback').boundingBox();
+    assert.ok(controls&&status&&controls.y+controls.height<=status.y);
+    assert.ok(await page.locator('#storage-feedback').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await click(by(page,'collection'));
+    assert.equal(await page.locator('.collection-list article').count(),0);
+    await click(by(page,'close'));
+    if(touch)await phase(page,'gold');
+
+    await page.evaluate(()=>{
+      window.recoveryTest.available=true;
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+    });
+    assert.deepEqual(await page.evaluate(()=>window.recoveryTest.read()),stored);
+    assert.equal(await page.evaluate(()=>window.recoveryTest.writes),0);
+    await click(page.locator('#storage-retry'));
+    if(touch){
+      await warning.filter({hasText:'A saved aquarium is available'}).waitFor();
+      assert.equal(await page.locator('#time').inputValue(),'gold');
+      assert.deepEqual(await page.evaluate(()=>window.recoveryTest.read()),stored);
+      await click(page.getByRole('button',{name:'Restore saved aquarium'}));
+    }
+
+    await page.waitForFunction(()=>document.querySelector('#stage').dataset.fish==='13');
+    assert.equal(await page.locator('#time').inputValue(),'day');
+    await click(by(page,'collection'));
+    assert.deepEqual(await page.locator('.collection-list article h3').allTextContents(),['Stored Amberwake']);
+    await click(by(page,'close'));
+    await phase(page,'midnight');
+    await page.waitForFunction(async()=> (await window.recoveryTest.read())?.settings.time==='midnight');
+    const updated=await page.evaluate(()=>window.recoveryTest.read());
+    assert.deepEqual(updated.fish.map(f=>f.id),[fish.id]);
+    assert.deepEqual(updated.experiments,stored.experiments);
+  }finally{await ctx.close();}
+}
+
 try{
   const {ctx,page}=await start({width:1440,height:900});
   assert.equal(await page.locator('advent-badge').getAttribute('name'),'Living fishtank');
@@ -170,6 +262,9 @@ try{
   await by(page,'collection').click();page.once('dialog',d=>d.accept());await by(page,'reset-aquarium').click();
   assert.equal(await page.locator('.collection-list article').count(),0);
   await ctx.close();
+  const storedFish=JSON.parse(config).fish;
+  await checkStorageRecovery({width:1440,height:900},storedFish,'open');
+  await checkStorageRecovery({width:390,height:844},storedFish,'read');
   for(const [width,height] of [[1280,800],[768,1024],[390,844],[375,667],[1200,630]]){
     const touch=width<500;
     const {ctx:smallCtx,page:small}=await start({width,height},{hasTouch:touch,reducedMotion:width===375?'reduce':'no-preference'});
@@ -212,4 +307,5 @@ try{
   assert.deepEqual(errors,[]);
   console.log('Chromium passed at 1440×900, 1280×800, 768×1024, 390×844, 375×667 and 1200×630');
   console.log('Mouse, keyboard and CDP touch drawing, outline presets, image import, fill, eraser, landmarks, edit/release, lighting, feeding, all lab modes, fullscreen, EN/PL, restored artwork, PNG/JSON/CSV and badge share');
+  console.log('Desktop and mobile IndexedDB failures preserve the stored aquarium and recover without a reload.');
 }finally{await browser.close();}
