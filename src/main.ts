@@ -4,8 +4,9 @@ import { decodeImage, rig, DRAW_H, DRAW_W } from './drawing.ts';
 import { download, fishFile, postcard } from './files.ts';
 import { icon, type Icon } from './icons.ts';
 import { advanceLab, createLab, csv, experiments, feedLab, runMetrics, type Experiment, type Lab } from './lab.ts';
+import { saveSession, type SaveStatus } from './save-session.ts';
 import { Scene, type View } from './scene.ts';
-import { cleanName, initialSettings, langFrom, offlineSeconds, readPortable, readSave, restoreFish, updateCustom, writeSave, type Custom, type History, type Language } from './storage.ts';
+import { cleanName, initialSettings, langFrom, offlineSeconds, readPortable, restoreFish, updateCustom, type Custom, type History, type Language, type Save } from './storage.ts';
 import { Studio, type Draft } from './studio.ts';
 import { HEIGHT, WIDTH, MAX_FISH, STEP, SURFACE, addFood, advance, cellCentre, clamp, createFish, distance, emit, lightHours, makeProfile, phaseFor, phases, residents, traits, world, type Fish, type Point } from './world.ts';
 
@@ -22,18 +23,26 @@ app.innerHTML=`
     <button id="restore" type="button" hidden></button>
     <button id="wet-target" type="button" class="sr"></button>
   </div>
+  <aside id="storage-feedback">
+    <p id="storage-message" role="status"></p>
+    <button id="storage-retry" type="button" hidden></button>
+    <button id="storage-restore" type="button" hidden></button>
+    <button id="storage-replace" type="button" hidden></button>
+  </aside>
   <dialog id="dialog"><div class="dialog-frame"><div id="dialog-heading"></div><div id="dialog-body"></div></div></dialog>`;
 const q=<E extends HTMLElement=HTMLElement>(s:string)=>document.querySelector<E>(s)!;
 const canvas=q<HTMLCanvasElement>('#pond'), stage=q('#stage'), panel=q('#panel'), dialog=q<HTMLDialogElement>('#dialog'), body=q('#dialog-body');
 const scene=new Scene(canvas), reduce=matchMedia('(prefers-reduced-motion: reduce)');
 let home=world(residents()), settings={...initialSettings,lang:langFrom(location.search)}, customs:Custom[]=[], history:History[]=[];
-let view:View='pond', selected:string|null=null, lab:Lab|null=null, ready=false, restored=false, running=true, hidden=false;
+let view:View='pond', selected:string|null=null, lab:Lab|null=null, ready=false, running=true, hidden=false;
 let feeding=false,labPicking=false, trails=false, heat=false, following=true, reduced=reduce.matches, lowAuto=false;
-let lastAction=0, toastTimer=0, frames=0, seq=0, saveWait=0, saveQueued=false, saving=false, warned=false;
+let lastAction=0, toastTimer=0, frames=0, seq=0, saveWait=0;
 let dialogMode:'studio'|'residents'|'collection'|'postcard'|'explore'|null=null, dialogOrigin:HTMLElement|null=null;
 let activePanel:'profile'|'lab'|null=null;
 let labHeat:number[]|undefined;
 let recordedRun:History|undefined;
+let discardRun=false;
+let storageStatus:SaveStatus={warning:null,unsaved:false,busy:false};
 const tr=()=>copy[settings.lang];
 const label=(k:string)=>tr()[k as keyof Copy]??k;
 const number=(n:number,digits=0)=>n.toLocaleString(settings.lang,{maximumFractionDigits:digits});
@@ -48,21 +57,29 @@ const activeWorld=()=>lab?.runs[lab.focus]?.world??home;
 const find=()=>home.fish.find(f=>f.id===selected);
 const display=(f:Fish)=>f.species?residentsCopy[f.species].title[settings.lang]:f.name;
 function toast(key:keyof Copy){
-  if(dialog.open&&['badFish','full','exportError','limit'].includes(key)){
+  if(dialog.open&&['badFish','full','exportError'].includes(key)){
     const alert=body.querySelector<HTMLElement>('.dialog-status')??document.createElement('p');
     alert.className='dialog-status';alert.role='status';alert.textContent=tr()[key];body.prepend(alert);return;
   }
   q('#toast').textContent=tr()[key];q('#toast').classList.add('visible');
   clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>q('#toast').classList.remove('visible'),3500);
 }
-function schedule(){saveQueued=true;if(!saving&&restored)void store();}
-async function store(){
-  if(!saveQueued||saving)return;
-  saveQueued=false;saving=true;
+function snapshot():Save{
   const fish=customs.map(c=>{const current=home.fish.find(f=>f.id===c.id);return current?updateCustom(c,current):c;});
-  try{await writeSave({version:1,savedAt:Date.now(),fish,settings:{...settings},experiments:history.slice(-12)});}
-  catch{if(!warned){warned=true;toast('limit');}}
-  finally{saving=false;if(saveQueued)void store();}
+  return {version:1,savedAt:Date.now(),fish,settings:{...settings},experiments:history.slice(-12)};
+}
+function showStorage(){
+  const c=tr(),{warning,unsaved,busy}=storageStatus;
+  const conflict=warning==='storageConflict';
+  const message=q('#storage-message');
+  const text=warning?(busy?c.storageChecking:c[warning])+(!conflict&&unsaved?' '+c.storageUnsaved:''):'';
+  if(message.textContent!==text)message.textContent=text;
+  q('#storage-feedback').toggleAttribute('data-warning',!!warning);
+  const retry=q<HTMLButtonElement>('#storage-retry'),restore=q('#storage-restore'),replace=q('#storage-replace');
+  retry.textContent=warning==='storageWriteFailed'?c.storageRetrySave:c.storageRetry;
+  retry.hidden=!warning||conflict;retry.disabled=busy;
+  restore.textContent=c.storageRestore;restore.hidden=!conflict;
+  replace.textContent=c.storageReplace;replace.hidden=!conflict;
 }
 async function art(record:Custom){
   try{
@@ -92,25 +109,39 @@ function upsert(d:Draft){
   const record=updateCustom({id,name,trait,profile,seed,image:d.image,marks:d.marks,size,x:f.x,y:f.y,heading:f.heading,distance:0,memory:f.memory,history:[]},f);
   customs=old?customs.map(c=>c.id===id?record:c):[...customs,record];scene.setTexture(id,d.texture);
   if(lab)leaveLab();
-  closeDialog();selectFish(f.id);schedule();toast(old?'saved':'released');return true;
+  closeDialog();selectFish(f.id);schedule();toast(old?'updated':'released');return true;
 }
 const studio=new Studio(body,upsert);
 void scene.ready.then(()=>{ready=true;stage.dataset.ready='true';});
-void (async()=>{
-  try{
-    const r=await readSave();
-    const items=await Promise.all(r.fish.slice(0,MAX_FISH-home.fish.length).map(async record=>({record,prepared:await art(record)})));
-    if(!lastAction)settings={...r.settings,lang:langFrom(location.search,r.settings.lang)};
+const {schedule,retry,choose}=saveSession({
+  snapshot,
+  prepare:r=>Promise.all(r.fish.slice(0,MAX_FISH-home.fish.length+customs.length)
+    .map(async record=>({record,prepared:await art(record)}))),
+  apply:(r,items)=>{
+    const previous=new Set(customs.map(c=>c.id));
+    for(const id of previous)scene.setTexture(id,null);
+    home.fish=home.fish.filter(f=>!previous.has(f.id));
+    customs=[];
+    settings={...r.settings,lang:langFrom(location.search,r.settings.lang)};
     history=r.experiments;
-    for(const {record,prepared} of items)if(prepared&&!customs.some(c=>c.id===record.id)){
+    // Keep an active lab visible without saving its discarded entry again.
+    if(recordedRun){recordedRun=undefined;discardRun=true;}
+    for(const {record,prepared} of items)if(prepared){
       customs.push(record);home.fish.push(prepared.f);scene.setTexture(record.id,prepared.texture);
     }
+    if(selected&&!find()){selected=null;if(activePanel==='profile')activePanel=null;}
     const ticks=r.savedAt?Math.floor(offlineSeconds(r.savedAt,Date.now())/STEP):0;
     home.hour=settings.time==='auto'?settings.hour:lightHours[settings.time];home.social=settings.social;
     for(let i=0;i<ticks;i++)advance(home);
-  }catch{warned=true;toast('limit');}
-  finally{restored=true;stage.dataset.restored='true';chrome();if(activePanel)showPanel();if(saveQueued)schedule();}
-})();
+    chrome();showPanel();
+    if(dialogMode==='collection'||dialogMode==='explore')renderDialog();
+  },
+  feedback:(status,success)=>{storageStatus=status;showStorage();if(success)toast(success);},
+});
+q('#storage-retry').onclick=()=>void retry();
+q('#storage-restore').onclick=()=>choose(true);
+q('#storage-replace').onclick=()=>choose(false);
+void retry().then(()=>{stage.dataset.restored='true';});
 
 function chrome(){
   const c=tr();document.documentElement.lang=settings.lang;document.title=c.title+': '+c.edition;
@@ -128,6 +159,7 @@ function chrome(){
     </div>`;
   const r=q<HTMLButtonElement>('#restore');r.textContent=c.show;r.hidden=!hidden;
   q('#wet-target').textContent=c.feedHint;
+  showStorage();
   q('#time').addEventListener('change',e=>setTime((e.target as HTMLSelectElement).value));
   q(`[data-action="feed"]`).setAttribute('aria-pressed',String(feeding));
   stage.dataset.immersive=String(hidden);
@@ -176,6 +208,7 @@ function renderDialog(){
         const data=file.size<2_700_000?readPortable(await file.text()):null;
         if(!data)throw Error();
         data.id=newId();const loaded=await art(data);if(!loaded)throw Error();
+        if(home.fish.length>=MAX_FISH){toast('full');return;}
         customs.push(data);home.fish.push(loaded.f);scene.setTexture(data.id,loaded.texture);
         emit(home,loaded.f,'release');schedule();renderDialog();toast('released');
       }catch{toast('badFish');}
@@ -201,7 +234,7 @@ function selectFish(id:string,follow=true){
   selected=id;following=follow;activePanel='profile';closeDialog();showPanel();
 }
 function rememberRun(){
-  if(!lab||lab.elapsed<1||recordedRun?.elapsed===lab.elapsed)return;
+  if(!lab||discardRun||lab.elapsed<1||recordedRun?.elapsed===lab.elapsed)return;
   const entry={experiment:lab.id,seed:lab.seed,elapsed:lab.elapsed,runs:lab.runs.map(r=>{
     const m=runMetrics(r);return {label:r.label,trials:m.trials,discoveries:m.discoveries,mean:m.mean};
   })};
@@ -211,7 +244,7 @@ function rememberRun(){
 }
 function startLab(id:Experiment,paused=false){
   rememberRun();selected=null;feeding=false;labPicking=false;
-  lab=createLab(id);lab.paused=paused;recordedRun=undefined;trails=true;heat=true;
+  lab=createLab(id);lab.paused=paused;recordedRun=undefined;discardRun=false;trails=true;heat=true;
   activePanel='lab';view='pond';chrome();showPanel();
 }
 function leaveLab(){
@@ -386,8 +419,8 @@ function frame(now:number){
     stage.dataset.phase=phaseFor(activeWorld().hour);
     if(lab?.done)rememberRun();
   }
-  if(now-saveWait>10000){saveWait=now;if(customs.length||lastAction)schedule();}
+  if(now-saveWait>10000){saveWait=now;if(customs.length||lastAction)schedule(false);}
 }
 reduce.addEventListener('change',e=>{reduced=e.matches;});
-document.addEventListener('visibilitychange',()=>{last=0;acc=0;if(document.hidden){rememberRun();schedule();}});
+document.addEventListener('visibilitychange',()=>{last=0;acc=0;if(document.hidden){rememberRun();schedule(false);}});
 chrome();requestAnimationFrame(frame);
