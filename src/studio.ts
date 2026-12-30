@@ -30,7 +30,11 @@ export class Studio {
   private removeBg=true;
   private message:keyof Copy|null=null;
   private session=0;
-  constructor(private host:HTMLElement,private commit:(draft:Draft)=>boolean){
+  private readonly host:HTMLElement;
+  private readonly commit:(draft:Draft)=>boolean;
+  constructor(host:HTMLElement,commit:(draft:Draft)=>boolean){
+    this.host=host;
+    this.commit=commit;
     this.ink.width=DRAW_W;this.ink.height=DRAW_H;this.ink.id='ink';this.ink.tabIndex=0;
     this.ctx=this.ink.getContext('2d',{willReadFrequently:true})!;
     this.ink.addEventListener('pointerdown',e=>{

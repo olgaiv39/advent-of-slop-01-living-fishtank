@@ -88,7 +88,7 @@ const blocked=new Error('Storage blocked');
 let once:Promise<IDBDatabase>|undefined;
 function db(){
   if(once)return once;
-  const req=indexedDB.open(baseName,1);
+  const req=indexedDB.open(baseName);
   const opening=new Promise<IDBDatabase>((ok,fail)=>{
     const invalidate=()=>{if(once===opening)once=undefined;};
     const reject=(error:unknown)=>{invalidate();fail(error);};
@@ -109,13 +109,42 @@ function db(){
   once=opening;
   return opening;
 }
-type SaveRead={kind:'saved';save:Save}|{kind:'empty'|'open-failed'|'read-failed'|'blocked'};
+type Identity={revision:string}|{legacy:unknown}|null;
+export type SaveRecord={kind:'saved';save:Save;identity:Exclude<Identity,null>}|{kind:'empty';identity:null};
+type SaveRead=SaveRecord|{kind:'open-failed'|'read-failed'|'blocked'};
+type SaveWrite={kind:'written';identity:{revision:string}}|{kind:'conflict';record:SaveRecord};
+type Stored={value:unknown}|null;
+
+// Historical saves use plain structured data. Compare the raw legacy record,
+// since recovery can normalize away differences and savedAt is not unique.
+function sameLegacy(a:unknown,b:unknown):boolean{
+  if(Object.is(a,b))return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
+  const proto=Object.getPrototypeOf(a);
+  if(proto!==Object.getPrototypeOf(b)||(proto!==Object.prototype&&proto!==Array.prototype))return false;
+  if(Array.isArray(a)&&Array.isArray(b)&&a.length!==b.length)return false;
+  const keys=Object.keys(a),right=b as Record<string,unknown>,left=a as Record<string,unknown>;
+  return keys.length===Object.keys(right).length&&keys.every(key=>Object.hasOwn(right,key)&&sameLegacy(left[key],right[key]));
+}
+function identify(record:Stored):Identity{
+  if(!record)return null;
+  const revision=asObject(record.value)?.revision;
+  return typeof revision==='string'?{revision}:{legacy:record.value};
+}
+function matches(expected:Identity,actual:Identity):boolean{
+  if(!expected||!actual)return expected===actual;
+  if('revision' in expected)return 'revision' in actual&&expected.revision===actual.revision;
+  return 'legacy' in actual&&sameLegacy(expected.legacy,actual.legacy);
+}
+function observed(record:Stored,identity:Identity):SaveRecord{
+  return record&&identity?{kind:'saved',save:recover(record.value),identity}:{kind:'empty',identity:null};
+}
 export async function readSave():Promise<SaveRead>{
   let connection:IDBDatabase;
   try{connection=await db();}
   catch(error){return {kind:error===blocked?'blocked':'open-failed'};}
   try{
-    const record=await new Promise<{value:unknown}|null>((ok,fail)=>{
+    const record=await new Promise<Stored>((ok,fail)=>{
       const tx=connection.transaction('records','readonly');
       const read=tx.objectStore('records').openCursor(key);
       read.onerror=()=>fail(read.error);
@@ -123,14 +152,32 @@ export async function readSave():Promise<SaveRead>{
       tx.onabort=()=>fail(tx.error);
       tx.oncomplete=()=>ok(read.result);
     });
-    return record?{kind:'saved',save:recover(record.value)}:{kind:'empty'};
+    return observed(record,identify(record));
   }catch{return {kind:'read-failed'};}
 }
-export async function writeSave(data:Save){
+
+export async function writeSave(data:Save,expected:Identity):Promise<SaveWrite>{
   const connection=await db();
-  return new Promise<void>((ok,fail)=>{
+  const identity={revision:crypto.getRandomValues(new Uint32Array(4)).join('-')};
+  const result=await new Promise<{record:Stored;identity:Identity}|null>((ok,fail)=>{
     const tx=connection.transaction('records','readwrite');
-    tx.objectStore('records').put(data,key);
-    tx.oncomplete=()=>ok();tx.onerror=()=>fail(tx.error);tx.onabort=()=>fail(tx.error??new Error('Save interrupted'));
+    const store=tx.objectStore('records');
+    let conflict:{record:Stored;identity:Identity}|null=null;
+    tx.oncomplete=()=>ok(conflict);
+    tx.onerror=()=>fail(tx.error);
+    tx.onabort=()=>fail(tx.error??new Error('Save interrupted'));
+    const read=store.openCursor(key);
+    read.onsuccess=()=>{
+      try{
+        const record=read.result;
+        const actual=identify(record);
+        if(matches(expected,actual))store.put({...data,...identity},key);
+        else conflict={record,identity:actual};
+      }catch(error){
+        fail(error);
+        tx.abort();
+      }
+    };
   });
+  return result?{kind:'conflict',record:observed(result.record,result.identity)}:{kind:'written',identity};
 }

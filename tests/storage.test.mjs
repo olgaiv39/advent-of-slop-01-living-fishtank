@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultMarks } from '../src/drawing.ts';
 import { saveSession } from '../src/save-session.ts';
-import { initialSettings, offlineSeconds, readSave, recover, restoreFish } from '../src/storage.ts';
+import { initialSettings, offlineSeconds, readSave, recover, restoreFish, writeSave } from '../src/storage.ts';
 import { STEP, advance, residents, world } from '../src/world.ts';
 
 const savedAt=2000;
@@ -14,42 +14,65 @@ const spin=()=>new Promise(resolve=>setImmediate(resolve));
 
 function indexedDBFixture(t,stored){
   const before=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
-  const state={stored,requests:[],connections:[],reads:0,writes:0,manual:false,throwOpen:false,failRead:null,failWrite:false};
+  const state={stored,requests:[],connections:[],reads:0,writes:0,manual:false,throwOpen:false,
+    failRead:null,failWrite:false,failCheck:false,throwPut:false,transactions:[]};
+  let tail=Promise.resolve();
   function connect(){
     const connection={
       closes:0,
       close(){this.closes++;},
       transaction(store,mode){
         assert.equal(store,'records');
-        const tx={objectStore(name){
-          assert.equal(name,'records');
-          return {
-            openCursor(key){
-              assert.equal(mode,'readonly');assert.equal(key,'pond');
-              state.reads++;
-              const request={};
-              queueMicrotask(()=>{
-                if(state.failRead==='request'){
-                  request.error=Error('Fixture read request failed');
-                  request.onerror();
-                  return;
-                }
-                request.result=state.stored===undefined?null:{value:structuredClone(state.stored)};
-                if(state.failRead==='abort'){tx.onabort();return;}
-                tx.oncomplete();
-              });
-              return request;
-            },
-            put(value,key){
-              assert.equal(mode,'readwrite');assert.equal(key,'pond');
-              const attempt=++state.writes;
-              queueMicrotask(()=>{
-                if(state.failWrite===true||state.failWrite===attempt){tx.onabort();return;}
-                state.stored=structuredClone(value);tx.oncomplete();
-              });
-            },
-          };
-        }};
+        let finish, active=false, pending, put=false, aborted=false;
+        const previous=tail;
+        tail=new Promise(resolve=>{finish=resolve;});
+        const receipt={mode,operations:[]};
+        state.transactions.push(receipt);
+        const tx={
+          abort(){aborted=true;},
+          objectStore(name){
+            assert.equal(name,'records');
+            return {
+              openCursor(key){
+                assert.equal(key,'pond');
+                receipt.operations.push('read');
+                if(mode==='readonly')state.reads++;
+                const request={};
+                void previous.then(()=>{
+                  try{
+                    if((mode==='readonly'&&state.failRead==='request')||(mode==='readwrite'&&state.failCheck)){
+                      request.error=Error('Fixture read request failed');
+                      request.onerror?.();
+                      tx.onerror?.();
+                      tx.onabort?.();
+                      return;
+                    }
+                    request.result=state.stored===undefined?null:{value:structuredClone(state.stored)};
+                    if(mode==='readonly'&&state.failRead==='abort'){tx.onabort();return;}
+                    active=true;
+                    request.onsuccess?.();
+                    active=false;
+                    if(aborted){tx.onabort();return;}
+                    if(put){
+                      if(state.failWrite===true||state.failWrite===state.writes){tx.onabort();return;}
+                      state.stored=pending;
+                    }
+                    tx.oncomplete();
+                  }finally{finish();}
+                });
+                return request;
+              },
+              put(value,key){
+                assert.equal(mode,'readwrite');assert.equal(key,'pond');
+                assert(active,'write must use the active cursor transaction');
+                receipt.operations.push('write');
+                state.writes++;
+                if(state.throwPut)throw Error('Fixture write rejected');
+                pending=structuredClone(value);put=true;
+              },
+            };
+          },
+        };
         return tx;
       },
     };
@@ -57,7 +80,7 @@ function indexedDBFixture(t,stored){
     return connection;
   }
   Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(name,version){
-    assert.equal(name,'after-hours-aquarium');assert.equal(version,1);
+    assert.equal(name,'after-hours-aquarium');assert.equal(version,undefined);
     const request={
       succeed(){this.result=connect();this.onsuccess();return this.result;},
       fail(){this.error=Error('Fixture open failed');this.onerror();},
@@ -81,7 +104,7 @@ test('concurrent reads share the initial open and reuse the successful connectio
   const first=readSave(),second=readSave();
   assert.equal(db.requests.length,1);
   db.requests[0].succeed();
-  const expected={kind:'saved',save:existing()};
+  const expected={kind:'saved',save:existing(),identity:{legacy:existing()}};
   assert.deepEqual(await Promise.all([first,second]),[expected,expected]);
   assert.deepEqual(await readSave(),expected);
   assert.equal(db.requests.length,1);
@@ -92,7 +115,7 @@ test('a synchronous open exception can be retried on the same page',async t=>{
   const db=indexedDBFixture(t);db.throwOpen=true;
   assert.deepEqual(await readSave(),{kind:'open-failed'});
   db.throwOpen=false;
-  assert.deepEqual(await readSave(),{kind:'empty'});
+  assert.deepEqual(await readSave(),{kind:'empty',identity:null});
   assert.equal(db.requests.length,2);
 });
 
@@ -102,7 +125,7 @@ test('an asynchronous request error invalidates the opening promise',async t=>{
   db.requests[0].fail();
   assert.deepEqual(await pending,{kind:'open-failed'});
   db.manual=false;
-  assert.deepEqual(await readSave(),{kind:'empty'});
+  assert.deepEqual(await readSave(),{kind:'empty',identity:null});
   assert.equal(db.requests.length,2);
 });
 
@@ -113,7 +136,7 @@ test('blocked opens can retry, and obsolete error, upgrade, and success events c
   assert.deepEqual(await first,{kind:'blocked'});
   const retry=readSave();
   const next=db.requests[1].succeed();
-  assert.deepEqual(await retry,{kind:'empty'});
+  assert.deepEqual(await retry,{kind:'empty',identity:null});
   old.fail();
   let aborted=0;
   old.transaction={abort(){aborted++;}};
@@ -121,7 +144,7 @@ test('blocked opens can retry, and obsolete error, upgrade, and success events c
   const stale=old.succeed();
   assert.equal(aborted,1);
   assert.equal(stale.closes,1);
-  assert.deepEqual(await readSave(),{kind:'empty'});
+  assert.deepEqual(await readSave(),{kind:'empty',identity:null});
   assert.equal(next.closes,0);
   assert.equal(db.requests.length,2);
 });
@@ -136,13 +159,13 @@ test('versionchange closes the cached connection and an unexpected close also in
   await readSave();
   assert.equal(db.requests.length,2);
   db.connections[1].onclose();
-  assert.deepEqual(await readSave(),{kind:'empty'});
+  assert.deepEqual(await readSave(),{kind:'empty',identity:null});
   assert.equal(db.requests.length,3);
 });
 
 test('a present record with no usable save data still reports a record and keeps existing normalization',async t=>{
   indexedDBFixture(t,null);
-  assert.deepEqual(await readSave(),{kind:'saved',save:recover(null)});
+  assert.deepEqual(await readSave(),{kind:'saved',save:recover(null),identity:{legacy:null}});
 });
 
 function aquarium(prepare=async original=>original.fish.map(restoreFish)){
@@ -296,4 +319,94 @@ test('a successful retry of an older snapshot does not report newer changes as s
   assert.equal(db.stored.settings.speed,2);
   assert.equal(app.feedback.at(-1).warning,'storageWriteFailed');
   assert.ok(app.feedback.every(status=>status.success!=='storageSaved'));
+});
+
+test('two overlapping writers share a legacy expectation and only one transaction commits',async t=>{
+  const original=existing(),db=indexedDBFixture(t,original);
+  const {identity}=await readSave();
+  const first={...original,settings:{...original.settings,speed:2}};
+  const second={...original,settings:{...original.settings,quality:'low'}};
+  const [won,lost]=await Promise.all([writeSave(first,identity),writeSave(second,identity)]);
+  assert.equal(won.kind,'written');
+  assert.equal(lost.kind,'conflict');
+  assert.deepEqual(lost.record.identity,won.identity);
+  assert.deepEqual(db.stored.settings,first.settings);
+  assert.deepEqual(db.transactions.slice(-2).map(tx=>tx.operations),[['read','write'],['read']]);
+});
+
+test('legacy comparison uses the whole observed value even with identical timestamps',async t=>{
+  const original=existing(),db=indexedDBFixture(t,original);
+  const {identity}=await readSave();
+  db.stored={...original,extra:'a newer legacy writer changed this record'};
+  assert.equal((await writeSave(original,identity)).kind,'conflict');
+  assert.equal(db.writes,0);
+  assert.equal(db.stored.extra,'a newer legacy writer changed this record');
+});
+
+test('a stale delayed visibility save cannot recreate a deleted aquarium',async t=>{
+  const db=indexedDBFixture(t,existing()),app=aquarium();
+  await app.retry();
+  db.stored=undefined;
+  app.schedule(false);
+  await spin();
+  assert.equal(app.feedback.at(-1).warning,'storageDeleted');
+  assert.equal(app.restores,1);
+  assert.equal(db.stored,undefined);
+  await app.choose(false);
+  assert.equal(db.writes,1);
+  assert.equal(app.restores,1);
+  assert.equal(db.stored.fish[0].id,fish.id);
+});
+
+test('replacement rechecks reviewed identity after another writer deletes and recreates the save',async t=>{
+  const db=indexedDBFixture(t,existing()),app=aquarium(),second=aquarium();
+  await Promise.all([app.retry(),second.retry()]);
+  second.edit({settings:{...second.save.settings,speed:2}});await spin();
+  app.edit({settings:{...app.save.settings,quality:'low'}});await spin();
+  const reviewed=db.stored.revision;
+  assert.equal(app.feedback.at(-1).warning,'storageChanged');
+  db.stored=undefined;
+  const fresh=aquarium();await fresh.retry();
+  fresh.edit({settings:{...fresh.save.settings,speed:4}});await spin();
+  assert.notEqual(db.stored.revision,reviewed);
+  await app.choose(false);
+  assert.equal(db.stored.settings.speed,4);
+  assert.equal(app.save.settings.quality,'low');
+  assert.equal(app.feedback.at(-1).warning,'storageChanged');
+  await app.choose(false);
+  assert.equal(db.stored.settings.quality,'low');
+});
+
+test('transaction check failures, synchronous rejections and connection invalidation allow retry without replaying startup',async t=>{
+  const db=indexedDBFixture(t,existing()),app=aquarium();
+  await app.retry();
+  db.failCheck=true;
+  app.edit({settings:{...app.save.settings,speed:4}});
+  await spin();
+  assert.equal(db.writes,0);
+  assert.equal(app.feedback.at(-1).warning,'storageWriteFailed');
+  db.failCheck=false;db.throwPut=true;
+  await app.retry();
+  assert.equal(db.stored.settings.speed,1);
+  assert.equal(app.feedback.at(-1).warning,'storageWriteFailed');
+  db.throwPut=false;
+  db.connections[0].onversionchange();
+  await app.retry();
+  assert.equal(db.requests.length,2);
+  assert.equal(db.stored.settings.speed,4);
+  assert.equal(app.restores,1);
+  assert.equal(app.pond.ticks,Math.floor(8/STEP));
+});
+
+test('restoring a newly reviewed record applies offline simulation once even with overlapping clicks',async t=>{
+  const db=indexedDBFixture(t,existing()),app=aquarium(),second=aquarium();
+  await Promise.all([app.retry(),second.retry()]);
+  second.edit({savedAt:9000,settings:{...second.save.settings,speed:2}});await spin();
+  app.schedule(false);await spin();
+  assert.equal(app.feedback.at(-1).warning,'storageChanged');
+  await Promise.all([app.choose(true),app.choose(true),app.retry()]);
+  assert.equal(app.restores,2);
+  assert.equal(app.pond.ticks,Math.floor(8/STEP)+Math.floor(1/STEP));
+  assert.equal(app.save.settings.speed,2);
+  assert.equal(db.writes,1);
 });

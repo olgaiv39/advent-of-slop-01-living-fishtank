@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import aquariumConflict from './aquarium-conflict.cjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 const { chromium }=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -147,6 +148,8 @@ async function checkStorageRecovery(viewport,fish,fault){
 }
 
 try{
+  for(const viewport of [{width:1440,height:900},{width:390,height:844}])
+    await aquariumConflict(browser,url,viewport);
   const {ctx,page}=await start({width:1440,height:900});
   assert.equal(await page.locator('advent-badge').getAttribute('name'),'Living fishtank');
   await page.locator('advent-badge').getByRole('button',{name:'Share'}).click();
