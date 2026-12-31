@@ -70,16 +70,19 @@ function snapshot():Save{
 }
 function showStorage(){
   const c=tr(),{warning,unsaved,busy}=storageStatus;
-  const conflict=warning==='storageConflict';
+  const deleted=warning==='storageDeleted';
+  const conflict=deleted||warning==='storageConflict'||warning==='storageChanged';
   const message=q('#storage-message');
   const text=warning?(busy?c.storageChecking:c[warning])+(!conflict&&unsaved?' '+c.storageUnsaved:''):'';
   if(message.textContent!==text)message.textContent=text;
   q('#storage-feedback').toggleAttribute('data-warning',!!warning);
-  const retry=q<HTMLButtonElement>('#storage-retry'),restore=q('#storage-restore'),replace=q('#storage-replace');
+  const retry=q<HTMLButtonElement>('#storage-retry'),restore=q<HTMLButtonElement>('#storage-restore'),replace=q<HTMLButtonElement>('#storage-replace');
   retry.textContent=warning==='storageWriteFailed'?c.storageRetrySave:c.storageRetry;
   retry.hidden=!warning||conflict;retry.disabled=busy;
-  restore.textContent=c.storageRestore;restore.hidden=!conflict;
-  replace.textContent=c.storageReplace;replace.hidden=!conflict;
+  restore.textContent=c.storageRestore;restore.hidden=!conflict||deleted;
+  restore.disabled=busy;
+  replace.textContent=deleted?c.storageRecreate:c.storageReplace;replace.hidden=!conflict;
+  replace.disabled=busy;
 }
 async function art(record:Custom){
   try{
@@ -139,8 +142,8 @@ const {schedule,retry,choose}=saveSession({
   feedback:(status,success)=>{storageStatus=status;showStorage();if(success)toast(success);},
 });
 q('#storage-retry').onclick=()=>void retry();
-q('#storage-restore').onclick=()=>choose(true);
-q('#storage-replace').onclick=()=>choose(false);
+q('#storage-restore').onclick=()=>void choose(true);
+q('#storage-replace').onclick=()=>void choose(false);
 void retry().then(()=>{stage.dataset.restored='true';});
 
 function chrome(){

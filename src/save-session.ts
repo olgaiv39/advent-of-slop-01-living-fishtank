@@ -1,11 +1,12 @@
-import { readSave, writeSave, type Save } from './storage.ts';
+import { readSave, writeSave, type Save, type SaveRecord } from './storage.ts';
 
 const readWarnings={
   'open-failed':'storageUnavailable',
   'read-failed':'storageReadFailed',
   blocked:'storageBlocked',
 } as const;
-type Warning=(typeof readWarnings)[keyof typeof readWarnings]|'storageConflict'|'storageWriteFailed';
+type Warning=(typeof readWarnings)[keyof typeof readWarnings]|
+  'storageConflict'|'storageChanged'|'storageDeleted'|'storageWriteFailed';
 type Success='storageRecovered'|'storageSaved';
 export type SaveStatus={warning:Warning|null;unsaved:boolean;busy:boolean};
 
@@ -15,20 +16,27 @@ export function saveSession<T>({snapshot,prepare,apply,feedback}:{
   apply:(save:Save,prepared:T)=>void;
   feedback:(status:SaveStatus,success?:Success)=>void;
 }){
-  let ready=false, reading=false, writing=false, edited=false, queued=false;
+  let expected:SaveRecord['identity']|undefined;
+  let reading=false, writing=false, edited=false, queued=false;
   let warning:Warning|null=null;
-  let conflict:{save:Save;prepared:T}|undefined;
+  let conflict:SaveRecord|undefined;
   const report=(success?:Success)=>feedback({
-    warning,unsaved:(!ready&&edited)||warning==='storageWriteFailed',busy:reading||writing,
+    warning,unsaved:edited||queued||!!conflict,busy:reading||writing,
   },success);
 
   async function store(retry=false){
-    if(!ready||!queued||writing||(warning==='storageWriteFailed'&&!retry))return;
+    if(expected===undefined||conflict||!queued||writing||(warning==='storageWriteFailed'&&!retry))return;
     writing=true;queued=false;
     if(retry)report();
     try{
-      await writeSave(snapshot());
-      warning=null;
+      const result=await writeSave(snapshot(),expected);
+      if(result.kind==='written'){
+        expected=result.identity;
+        warning=null;
+      }else{
+        conflict=result.record;
+        warning=conflict.kind==='empty'?'storageDeleted':'storageChanged';
+      }
     }catch{
       warning='storageWriteFailed';queued=true;
     }finally{writing=false;}
@@ -38,7 +46,7 @@ export function saveSession<T>({snapshot,prepare,apply,feedback}:{
   }
 
   function schedule(edit=true){
-    if(!ready){
+    if(expected===undefined){
       // Visibility and periodic saves must never stand in for a successful initial read.
       if(edit&&!edited){edited=true;if(warning)report();}
       return;
@@ -48,8 +56,8 @@ export function saveSession<T>({snapshot,prepare,apply,feedback}:{
   }
 
   async function retry(){
-    if(ready){await store(true);return;}
     if(reading||conflict)return;
+    if(expected!==undefined){await store(true);return;}
     const recovering=warning!==null;
     let success:Success|undefined;
     reading=true;
@@ -58,27 +66,38 @@ export function saveSession<T>({snapshot,prepare,apply,feedback}:{
       const result=await readSave();
       if(result.kind==='saved'){
         const prepared=await prepare(result.save);
-        if(edited){conflict={save:result.save,prepared};warning='storageConflict';return;}
+        if(edited){conflict=result;warning='storageConflict';return;}
         apply(result.save,prepared);
       }else if(result.kind==='empty'){
         queued=edited;
       }else{
         warning=readWarnings[result.kind];return;
       }
-      ready=true;warning=null;
+      expected=result.identity;edited=false;warning=null;
       if(recovering)success='storageRecovered';
     }catch{warning='storageReadFailed';}
     finally{reading=false;report(success);}
     if(queued)await store();
   }
 
-  function choose(useSaved:boolean){
-    if(!conflict)return;
-    const {save,prepared}=conflict;
-    if(useSaved)apply(save,prepared);
-    conflict=undefined;ready=true;warning=null;
-    if(useSaved)report('storageRecovered');
-    else{queued=true;void store(true);}
+  async function choose(useSaved:boolean){
+    if(!conflict||reading)return;
+    const reviewed=conflict;
+    if(useSaved){
+      if(reviewed.kind==='empty')return;
+      reading=true;report();
+      try{
+        const prepared=await prepare(reviewed.save);
+        apply(reviewed.save,prepared);
+        expected=reviewed.identity;conflict=undefined;warning=null;edited=false;queued=false;
+      }catch{
+        expected=undefined;conflict=undefined;edited=true;warning='storageReadFailed';
+      }finally{reading=false;}
+      report(warning?undefined:'storageRecovered');
+      return;
+    }
+    expected=reviewed.identity;conflict=undefined;edited=false;warning=null;
+    queued=true;await store(true);
   }
 
   return {schedule,retry,choose};
